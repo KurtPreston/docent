@@ -12,27 +12,30 @@ import (
 type Manager string
 
 const (
-	ManagerSystemd Manager = "systemd"
-	ManagerLaunchd Manager = "launchd"
-	ManagerProcess Manager = "process"
-	ManagerNone    Manager = "none"
-	SystemdUnit            = "docentd.service"
-	LaunchdLabel           = "com.docent.docentd"
-	TunnelLabel            = "com.docent.docent-tunnel"
-	systemdRunDir          = "/run/systemd/system"
+	ManagerSystemd      Manager = "systemd"
+	ManagerLaunchd      Manager = "launchd"
+	ManagerProcess      Manager = "process"
+	ManagerNone         Manager = "none"
+	SystemdUnit                 = "docentd.service"
+	LaunchdLabel                = "com.docent.docentd"
+	TunnelLabel                 = "com.docent.docent-tunnel"
+	launchdSystemDomain         = "system"
+	launchDaemonPlist           = "/Library/LaunchDaemons/" + LaunchdLabel + ".plist"
+	systemdRunDir               = "/run/systemd/system"
 )
 
 type Daemon struct {
-	Binary      string
-	Installed   bool
-	Running     bool
-	Manager     Manager
-	PIDs        []int
-	Launch      Launch
-	TunnelAgent bool
-	launchError error
-	loaded      bool
-	plist       string
+	Binary        string
+	Installed     bool
+	Running       bool
+	Manager       Manager
+	PIDs          []int
+	Launch        Launch
+	TunnelAgent   bool
+	launchError   error
+	loaded        bool
+	plist         string
+	launchdDomain string
 }
 
 type Launch struct {
@@ -67,6 +70,10 @@ func (d Daemon) pidDescription() string {
 }
 
 func (d Daemon) restartable() error {
+	if d.Manager == ManagerLaunchd && d.launchdDomain == launchdSystemDomain && sys.uid() != 0 {
+		target := launchdServiceTarget(launchdSystemDomain, LaunchdLabel)
+		return fmt.Errorf("system LaunchDaemon requires root privileges; run: sudo launchctl kickstart -k %s (or use --restart=never for updates)", target)
+	}
 	if d.Manager != ManagerProcess {
 		return nil
 	}
@@ -92,8 +99,16 @@ func sameFile(a, b string) bool {
 	return a == b
 }
 
+func launchdGUIDomain() string {
+	return "gui/" + strconv.Itoa(sys.uid())
+}
+
+func launchdServiceTarget(domain, label string) string {
+	return domain + "/" + label
+}
+
 func launchdTarget(label string) string {
-	return "gui/" + strconv.Itoa(sys.uid()) + "/" + label
+	return launchdServiceTarget(launchdGUIDomain(), label)
 }
 
 // Exclude legacy one-shot commands while an older daemon is being migrated.

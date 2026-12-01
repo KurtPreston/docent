@@ -28,6 +28,19 @@ if [ "$DRY_RUN" -eq 0 ]; then
 fi
 
 if [ "$DOCENTD_MODE" = local ]; then
+  if [ "$LAUNCH_DAEMON" = 1 ]; then
+    launchd_section="LaunchDaemon:
+  $PLIST_LAUNCH_DAEMON
+  logs: $LOG_DIR/docentd.log
+
+Manage: docent status | sudo docent restart | sudo docent stop"
+  else
+    launchd_section="LaunchAgents:
+  $PLIST_DOCENTD
+  logs: $LOG_DIR/docentd.log
+
+Manage: docent status | docent restart | docent stop"
+  fi
   cat <<EOF
 
 Installed:
@@ -39,11 +52,7 @@ Installed:
     .env            secrets (optional)
   dashboard         http://127.0.0.1:$DOCENT_PORT/
 
-LaunchAgents:
-  $PLIST_DOCENTD
-  logs: $LOG_DIR/docentd.log
-
-Manage: docent status | docent restart | docent stop
+$launchd_section
 
 Window manager: install the wsm daemon from https://github.com/KurtPreston/wsm
 (it serves the window manager on http://127.0.0.1:$WSM_PORT/ and handles its own

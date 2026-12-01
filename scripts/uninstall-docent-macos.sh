@@ -12,6 +12,7 @@ fi
 
 BIN_DIR="${DOCENT_BIN_DIR:-$HOME/.local/bin}"
 LAUNCH_AGENTS="$HOME/Library/LaunchAgents"
+LAUNCH_DAEMONS="/Library/LaunchDaemons"
 LOG_DIR="$HOME/Library/Logs"
 CONFIG_DIR="${DOCENT_CONFIG_DIR:-$HOME/.config/docent}"
 CURSOR_DIR="${CURSOR_CONFIG_DIR:-$HOME/.cursor}"
@@ -78,9 +79,20 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-# --- LaunchAgents -------------------------------------------------------------
+# --- LaunchAgents and LaunchDaemons -------------------------------------------
 # Stop each service before deleting its plist so launchd doesn't restart it.
 uid="$(id -u)"
+daemon_plist="$LAUNCH_DAEMONS/com.docent.docentd.plist"
+if launchctl print system/com.docent.docentd &>/dev/null; then
+  log "stopping system LaunchDaemon com.docent.docentd (requires sudo)"
+  run sudo launchctl bootout system/com.docent.docentd 2>/dev/null \
+    || { [ -f "$daemon_plist" ] && run sudo launchctl bootout system "$daemon_plist" 2>/dev/null; } \
+    || echo "  could not stop system LaunchDaemon com.docent.docentd" >&2
+fi
+if [ -e "$daemon_plist" ] || [ -L "$daemon_plist" ]; then
+  log "removing $daemon_plist (requires sudo)"
+  run sudo rm -f "$daemon_plist"
+fi
 for label in com.docent.docentd com.docent.docent-tunnel; do
   plist="$LAUNCH_AGENTS/$label.plist"
   if launchctl print "gui/$uid/$label" &>/dev/null; then

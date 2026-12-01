@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"strconv"
 	"time"
 
 	"github.com/KurtPreston/docent/libs/config/docentconfig"
@@ -31,14 +30,15 @@ func Start(log io.Writer, opts StartOptions) error {
 	case ManagerSystemd:
 		err = runLogged(log, "systemctl", "--user", "start", SystemdUnit)
 	case ManagerLaunchd:
+		domain := d.effectiveLaunchdDomain()
 		if d.loaded {
-			err = runLogged(log, "launchctl", "kickstart", launchdTarget(LaunchdLabel))
+			err = runLaunchctl(log, domain, "kickstart", launchdServiceTarget(domain, LaunchdLabel))
 		} else {
-			err = runLogged(log, "launchctl", "bootstrap", "gui/"+strconv.Itoa(sys.uid()), d.plist)
+			err = runLaunchctl(log, domain, "bootstrap", domain, d.plist)
 		}
 	default:
 		if sys.goos() != "linux" {
-			return fmt.Errorf("install a LaunchAgent before starting docentd on macOS")
+			return fmt.Errorf("install a LaunchAgent or LaunchDaemon before starting docentd on macOS")
 		}
 		if opts.ConfigDir == "" {
 			opts.ConfigDir = docentconfig.DefaultDir()
@@ -70,7 +70,8 @@ func Stop(log io.Writer, binary string) error {
 		err = runLogged(log, "systemctl", "--user", "stop", SystemdUnit)
 	case ManagerLaunchd:
 		if d.loaded {
-			err = runLogged(log, "launchctl", "bootout", launchdTarget(LaunchdLabel))
+			domain := d.effectiveLaunchdDomain()
+			err = runLaunchctl(log, domain, "bootout", launchdServiceTarget(domain, LaunchdLabel))
 		}
 	case ManagerProcess:
 		err = sys.stop(d.PIDs[0])
@@ -129,7 +130,8 @@ func (d Daemon) Restart(log io.Writer, tunnelUpdated bool) error {
 	case ManagerSystemd:
 		err = runLogged(log, "systemctl", "--user", "restart", SystemdUnit)
 	case ManagerLaunchd:
-		err = runLogged(log, "launchctl", "kickstart", "-k", launchdTarget(LaunchdLabel))
+		domain := d.effectiveLaunchdDomain()
+		err = runLaunchctl(log, domain, "kickstart", "-k", launchdServiceTarget(domain, LaunchdLabel))
 	case ManagerProcess:
 		for _, pid := range d.PIDs {
 			if err := sys.stop(pid); err != nil {
@@ -164,6 +166,29 @@ func launch(log io.Writer, l Launch) error {
 			return fmt.Errorf("%w; cleanup pid %d: %v", err, pid, stopErr)
 		}
 		return err
+	}
+	return nil
+}
+
+func (d Daemon) effectiveLaunchdDomain() string {
+	if d.launchdDomain != "" {
+		return d.launchdDomain
+	}
+	return launchdGUIDomain()
+}
+
+// runLaunchctl runs launchctl, or fails with an actionable sudo command when a
+// system LaunchDaemon is controlled without root privileges.
+func runLaunchctl(log io.Writer, domain string, args ...string) error {
+	if domain == launchdSystemDomain && sys.uid() != 0 {
+		return fmt.Errorf("system LaunchDaemon requires root privileges; run: sudo launchctl %s", joinArgs(args))
+	}
+	fmt.Fprintf(log, "launchctl %s\n", joinArgs(args))
+	if out, err := sys.run("launchctl", args...); err != nil {
+		if domain != launchdSystemDomain && len(args) > 0 && args[0] == "bootstrap" && isLaunchdNotLoaded(out) {
+			return fmt.Errorf("launchctl %s: %w: %s (no active GUI session; reinstall with --launch-daemon for headless macOS)", joinArgs(args), err, trimmed(out))
+		}
+		return fmt.Errorf("launchctl %s: %w: %s", joinArgs(args), err, trimmed(out))
 	}
 	return nil
 }

@@ -48,10 +48,10 @@ func (s realSystem) probe(d Daemon) error {
 	if s.goos() == "darwin" && d.Manager == ManagerLaunchd {
 		out, err := s.run("plutil", "-extract", "ProgramArguments", "json", "-o", "-", d.plist)
 		if err != nil {
-			return fmt.Errorf("%w: cannot read LaunchAgent arguments", errEndpointUnknown)
+			return fmt.Errorf("%w: cannot read launchd plist arguments", errEndpointUnknown)
 		}
 		if err := json.Unmarshal([]byte(out), &l.Args); err != nil {
-			return fmt.Errorf("invalid LaunchAgent arguments: %w", err)
+			return fmt.Errorf("invalid launchd plist arguments: %w", err)
 		}
 	}
 	url, err := healthURL(l)

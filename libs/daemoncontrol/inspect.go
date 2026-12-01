@@ -92,44 +92,98 @@ func inspectSystemd(d Daemon) (Daemon, error) {
 	return d, nil
 }
 
+type launchdEntry struct {
+	domain   string
+	plist    string
+	kind     string
+	loaded   bool
+	hasPlist bool
+}
+
+func (e launchdEntry) present() bool {
+	return e.loaded || e.hasPlist
+}
+
 func inspectLaunchd(d Daemon, home string) (Daemon, error) {
-	out, err := sys.run("launchctl", "print", launchdTarget(LaunchdLabel))
-	if err == nil {
-		if !sameFile(serviceValue(out, "program"), d.Binary) {
-			return d, fmt.Errorf("LaunchAgent %s belongs to a different installation", LaunchdLabel)
-		}
-		pid, _ := strconv.Atoi(serviceValue(out, "pid"))
-		if d.Running && d.PIDs[0] != pid {
-			return d, fmt.Errorf("matching daemon is not owned by %s; refuse ambiguous control", LaunchdLabel)
-		}
-		if serviceValue(out, "state") == "running" && (!d.Running || pid <= 0) {
-			return d, fmt.Errorf("LaunchAgent running pid does not identify this installation")
-		}
-		d.Manager, d.loaded = ManagerLaunchd, true
-		tunnel, terr := sys.run("launchctl", "print", launchdTarget(TunnelLabel))
-		d.TunnelAgent = terr == nil && serviceValue(tunnel, "state") == "running" &&
-			sameFile(serviceValue(tunnel, "program"), filepath.Join(filepath.Dir(d.Binary), "docent-tunnel"))
-	} else if !isLaunchdNotLoaded(out) {
-		return d, fmt.Errorf("cannot inspect LaunchAgent: %w: %s", err, trimmed(out))
-	}
 	if home == "" {
+		var err error
 		home, err = os.UserHomeDir()
 		if err != nil {
 			return d, err
 		}
 	}
-	d.plist = filepath.Join(home, "Library", "LaunchAgents", LaunchdLabel+".plist")
-	if sys.exists(d.plist) {
-		program, err := sys.run("plutil", "-extract", "ProgramArguments.0", "raw", "-o", "-", d.plist)
-		if err != nil || !sameFile(trimmed(program), d.Binary) {
-			return d, fmt.Errorf("cannot use %s: executable does not match %s", d.plist, d.Binary)
-		}
-		if d.Manager == ManagerProcess {
-			return d, fmt.Errorf("unmanaged daemon and installed LaunchAgent conflict")
-		}
-		d.Manager = ManagerLaunchd
+
+	// Inspect both system LaunchDaemon and user LaunchAgent installations
+	daemonEntry, err := inspectLaunchdEntry(d, launchdEntry{
+		domain: launchdSystemDomain,
+		plist:  launchDaemonPlist,
+		kind:   "LaunchDaemon",
+	})
+	if err != nil {
+		return d, err
+	}
+	agentEntry, err := inspectLaunchdEntry(d, launchdEntry{
+		domain: launchdGUIDomain(),
+		plist:  filepath.Join(home, "Library", "LaunchAgents", LaunchdLabel+".plist"),
+		kind:   "LaunchAgent",
+	})
+	if err != nil {
+		return d, err
+	}
+	if daemonEntry.present() && agentEntry.present() {
+		return d, fmt.Errorf("both LaunchDaemon and LaunchAgent are installed for %s; remove one before managing the daemon", LaunchdLabel)
+	}
+
+	// Select whichever launchd service is present
+	found := agentEntry
+	if daemonEntry.present() {
+		found = daemonEntry
+	}
+	if !found.present() {
+		return d, nil
+	}
+	if !found.loaded && d.Manager == ManagerProcess {
+		return d, fmt.Errorf("unmanaged daemon and installed %s conflict", found.kind)
+	}
+	d.Manager = ManagerLaunchd
+	d.loaded = found.loaded
+	d.plist = found.plist
+	d.launchdDomain = found.domain
+	if found.loaded && found.domain != launchdSystemDomain {
+		tunnel, terr := sys.run("launchctl", "print", launchdTarget(TunnelLabel))
+		d.TunnelAgent = terr == nil && serviceValue(tunnel, "state") == "running" &&
+			sameFile(serviceValue(tunnel, "program"), filepath.Join(filepath.Dir(d.Binary), "docent-tunnel"))
 	}
 	return d, nil
+}
+
+// inspectLaunchdEntry checks whether a LaunchDaemon or LaunchAgent is loaded or
+// installed on disk and verifies its executable matches d.Binary.
+func inspectLaunchdEntry(d Daemon, entry launchdEntry) (launchdEntry, error) {
+	out, err := sys.run("launchctl", "print", launchdServiceTarget(entry.domain, LaunchdLabel))
+	if err == nil {
+		if !sameFile(serviceValue(out, "program"), d.Binary) {
+			return entry, fmt.Errorf("%s %s belongs to a different installation", entry.kind, LaunchdLabel)
+		}
+		pid, _ := strconv.Atoi(serviceValue(out, "pid"))
+		if d.Running && d.PIDs[0] != pid {
+			return entry, fmt.Errorf("matching daemon is not owned by %s; refuse ambiguous control", LaunchdLabel)
+		}
+		if serviceValue(out, "state") == "running" && (!d.Running || pid <= 0) {
+			return entry, fmt.Errorf("%s running pid does not identify this installation", entry.kind)
+		}
+		entry.loaded = true
+	} else if !isLaunchdNotLoaded(out) {
+		return entry, fmt.Errorf("cannot inspect %s: %w: %s", entry.kind, err, trimmed(out))
+	}
+	if sys.exists(entry.plist) {
+		program, err := sys.run("plutil", "-extract", "ProgramArguments.0", "raw", "-o", "-", entry.plist)
+		if err != nil || !sameFile(trimmed(program), d.Binary) {
+			return entry, fmt.Errorf("cannot use %s: executable does not match %s", entry.plist, d.Binary)
+		}
+		entry.hasPlist = true
+	}
+	return entry, nil
 }
 
 // isLaunchdNotLoaded reports whether launchctl print failed because the service

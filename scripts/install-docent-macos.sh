@@ -14,6 +14,7 @@ fi
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN_DIR="${DOCENT_BIN_DIR:-$HOME/.local/bin}"
 LAUNCH_AGENTS="$HOME/Library/LaunchAgents"
+LAUNCH_DAEMONS="/Library/LaunchDaemons"
 LOG_DIR="$HOME/Library/Logs"
 # launchd starts services with a minimal PATH; Homebrew and ~/.local/bin are not included.
 DOCENT_SERVICE_PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -31,6 +32,7 @@ WSM_PORT=39788
 INSTALL_HOOKS=auto
 INSTALL_HAMMERSPOON=1
 INSTALL_LAUNCHD=1
+LAUNCH_DAEMON=auto  # auto | 1 (--launch-daemon: /Library/LaunchDaemons) | 0 (LaunchAgent)
 INSTALL_EXTENSION="${INSTALL_EXTENSION:-ask}"
 SKIP_BUILD=0
 FROM_SOURCE=0
@@ -71,6 +73,7 @@ while [ $# -gt 0 ]; do
     --no-extension) INSTALL_EXTENSION=no ;;
     --no-hammerspoon) INSTALL_HAMMERSPOON=0 ;;
     --no-launchd) INSTALL_LAUNCHD=0 ;;
+    --launch-daemon) LAUNCH_DAEMON=1 ;;
     --no-build) SKIP_BUILD=1 ;;
     --from-source) FROM_SOURCE=1 ;;
     --version) shift; RELEASE_TAG="${1:?--version requires a tag}" ;;
@@ -503,9 +506,64 @@ fi
 DOCENTD_BIN="$BIN_DIR/docentd"
 DOCENT_TUNNEL_BIN="$BIN_DIR/docent-tunnel"
 PLIST_DOCENTD="$LAUNCH_AGENTS/com.docent.docentd.plist"
+PLIST_LAUNCH_DAEMON="$LAUNCH_DAEMONS/com.docent.docentd.plist"
 PLIST_TUNNEL="$LAUNCH_AGENTS/com.docent.docent-tunnel.plist"
 
 uid="$(id -u)"
+
+# resolve_launchd_mode selects LaunchDaemon vs LaunchAgent for local installs.
+# Existing LaunchDaemons are preserved; without an active GUI session (e.g.
+# headless SSH), interactive installs offer a system LaunchDaemon.
+resolve_launchd_mode() {
+  if [ "$INSTALL_LAUNCHD" -ne 1 ] || [ "$DOCENTD_MODE" != local ]; then
+    LAUNCH_DAEMON=0
+    return 0
+  fi
+  if [ "$LAUNCH_DAEMON" != auto ]; then
+    return 0
+  fi
+  if [ -f "$PLIST_LAUNCH_DAEMON" ] || launchctl print system/com.docent.docentd &>/dev/null; then
+    LAUNCH_DAEMON=1
+    return 0
+  fi
+  if launchctl print "gui/$uid" &>/dev/null; then
+    LAUNCH_DAEMON=0
+    return 0
+  fi
+  if [ -t 0 ] && [ "$DRY_RUN" -eq 0 ]; then
+    local ans
+    echo ""
+    echo "No active macOS GUI session detected (e.g. headless SSH)."
+    echo "A LaunchAgent will not start without a GUI login."
+    printf "Install a system LaunchDaemon instead (starts at boot without login; requires sudo)? [Y/n]: "
+    read -r ans
+    case "${ans:-Y}" in
+      n|N|no|No) LAUNCH_DAEMON=0 ;;
+      *) LAUNCH_DAEMON=1 ;;
+    esac
+  else
+    LAUNCH_DAEMON=0
+    log "no active macOS GUI session detected; pass --launch-daemon for a boot-persistent headless install"
+  fi
+}
+
+resolve_launchd_mode
+
+# unload_daemon boots out a loaded system LaunchDaemon (requires sudo).
+unload_daemon() {
+  local label="$1" plist="${2:-}"
+  if ! launchctl print "system/$label" &>/dev/null; then
+    return 0
+  fi
+  log "unloading system launch daemon $label (requires sudo)"
+  if [ -n "$plist" ] && [ -f "$plist" ]; then
+    run sudo launchctl bootout system "$plist" 2>/dev/null \
+      || run sudo launchctl bootout "system/$label" 2>/dev/null \
+      || true
+  else
+    run sudo launchctl bootout "system/$label" 2>/dev/null || true
+  fi
+}
 
 # unload_agent boots out a loaded LaunchAgent. Prefer the plist path when it
 # exists (works on older launchctl); fall back to domain/label.
@@ -547,6 +605,7 @@ stop_previous_docent_services() {
   fi
 
   # Known labels even if their plists were already removed.
+  unload_daemon com.docent.docentd "$PLIST_LAUNCH_DAEMON"
   unload_agent com.docent.docentd "$PLIST_DOCENTD"
   unload_agent com.docent.docent-tunnel "$PLIST_TUNNEL"
 
@@ -627,11 +686,56 @@ reload_agent() {
 }
 
 if [ "$INSTALL_LAUNCHD" -eq 1 ] && [ "$DOCENTD_MODE" = local ]; then
-  log "writing launchd plist"
-  run mkdir -p "$LAUNCH_AGENTS" "$LOG_DIR"
+  if [ "$LAUNCH_DAEMON" = 1 ]; then
+    log "writing system LaunchDaemon plist (requires sudo)"
+    run mkdir -p "$LOG_DIR"
+    run_user="$(id -un)"
+    run_group="$(id -gn)"
 
-  if [ "$DRY_RUN" -eq 0 ]; then
-    cat >"$PLIST_DOCENTD" <<EOF
+    if [ "$DRY_RUN" -eq 0 ]; then
+      tmp_plist="$(mktemp)"
+      cat >"$tmp_plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.docent.docentd</string>
+  <key>UserName</key><string>$run_user</string>
+  <key>GroupName</key><string>$run_group</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$DOCENTD_BIN</string>
+    <string>-config</string>
+    <string>$CONFIG_PATH</string>
+  </array>
+  <key>WorkingDirectory</key><string>$CONFIG_DIR</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key><string>$HOME</string>
+    <key>PATH</key><string>$DOCENT_SERVICE_PATH</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>$LOG_DIR/docentd.log</string>
+  <key>StandardErrorPath</key><string>$LOG_DIR/docentd.log</string>
+</dict>
+</plist>
+EOF
+      run sudo install -o root -g wheel -m 0644 "$tmp_plist" "$PLIST_LAUNCH_DAEMON"
+      rm -f "$tmp_plist"
+    else
+      run printf '%s\n' "sudo install -o root -g wheel -m 0644 <plist> $PLIST_LAUNCH_DAEMON (UserName=$run_user, GroupName=$run_group)"
+    fi
+
+    log "loading system LaunchDaemon (requires sudo)"
+    unload_daemon com.docent.docentd "$PLIST_LAUNCH_DAEMON"
+    run sudo launchctl bootstrap system "$PLIST_LAUNCH_DAEMON"
+  else
+    log "writing launchd plist"
+    run mkdir -p "$LAUNCH_AGENTS" "$LOG_DIR"
+
+    if [ "$DRY_RUN" -eq 0 ]; then
+      cat >"$PLIST_DOCENTD" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -655,12 +759,13 @@ if [ "$INSTALL_LAUNCHD" -eq 1 ] && [ "$DOCENTD_MODE" = local ]; then
 </dict>
 </plist>
 EOF
-  else
-    run printf '%s\n' "write $PLIST_DOCENTD"
-  fi
+    else
+      run printf '%s\n' "write $PLIST_DOCENTD"
+    fi
 
-  log "loading launch agent"
-  reload_agent com.docent.docentd "$PLIST_DOCENTD"
+    log "loading launch agent"
+    reload_agent com.docent.docentd "$PLIST_DOCENTD"
+  fi
 fi
 
 if [ "$INSTALL_LAUNCHD" -eq 1 ] && [ "$USE_TUNNEL" = 1 ]; then
@@ -702,8 +807,8 @@ if [ "$INSTALL_LAUNCHD" -eq 1 ] && [ "$USE_TUNNEL" = 1 ]; then
   reload_agent com.docent.docent-tunnel "$PLIST_TUNNEL"
 fi
 
-# Drop LaunchAgent plists that don't belong in this mode so a leftover
-# local/tunnel install does not come back at next login.
+# Drop LaunchAgent / LaunchDaemon plists that don't belong in this mode so a
+# leftover install does not conflict or come back at next boot/login.
 remove_unused_launch_agent() {
   local label="$1" plist="$2"
   unload_agent "$label" "$plist"
@@ -712,8 +817,19 @@ remove_unused_launch_agent() {
     run rm -f "$plist"
   fi
 }
-if [ "$DOCENTD_MODE" != local ]; then
+remove_unused_launch_daemon() {
+  local label="$1" plist="$2"
+  unload_daemon "$label" "$plist"
+  if [ -f "$plist" ]; then
+    log "removing unused system launch daemon $plist (requires sudo)"
+    run sudo rm -f "$plist"
+  fi
+}
+if [ "$DOCENTD_MODE" != local ] || [ "$LAUNCH_DAEMON" = 1 ]; then
   remove_unused_launch_agent com.docent.docentd "$PLIST_DOCENTD"
+fi
+if [ "$DOCENTD_MODE" != local ] || [ "$LAUNCH_DAEMON" != 1 ]; then
+  remove_unused_launch_daemon com.docent.docentd "$PLIST_LAUNCH_DAEMON"
 fi
 if [ "$USE_TUNNEL" != 1 ]; then
   remove_unused_launch_agent com.docent.docent-tunnel "$PLIST_TUNNEL"

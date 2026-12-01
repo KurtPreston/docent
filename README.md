@@ -262,13 +262,18 @@ Remote-only clients receive the CLI and selected tools, not a local daemon.
 `status` is read-only: exit **0** means running, **3** stopped/not-installed,
 and **1** an inspection error. Invalid command arguments exit **2**.
 
-Installed systemd user services and macOS LaunchAgents keep their launch
-settings. `stop` unloads a LaunchAgent to prevent KeepAlive from reviving it,
-retaining its plist for `start`. Linux without a service uses a detached process;
+Installed systemd user services and macOS LaunchAgents/LaunchDaemons keep their
+launch settings. `stop` unloads a launchd service to prevent KeepAlive from
+reviving it, retaining its plist for `start`. For headless macOS servers that
+should survive reboot without a GUI login, install with
+`scripts/install-docent-macos.sh --launch-daemon` (writes
+`/Library/LaunchDaemons/com.docent.docentd.plist` running as your user;
+`status` works without `sudo`, while `start`/`stop`/`restart` require root).
+Linux without a service uses a detached process;
 `start --config-dir DIR` selects configuration only for a new unmanaged daemon.
 Explicit overrides for existing services or running instances are rejected.
 Hand-started macOS processes can be inspected/stopped, but cannot be safely
-restarted automatically; install a LaunchAgent or launch `docentd` manually.
+restarted automatically; install a LaunchAgent/LaunchDaemon or launch `docentd` manually.
 
 Mutating commands share an installation lock. Start/restart verify process
 identity and health when the endpoint can be resolved; otherwise they explicitly

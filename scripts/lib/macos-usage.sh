@@ -31,6 +31,8 @@ Options:
   --no-extension    Skip the docent IDE extension (default is to ask on a TTY)
   --no-hammerspoon  Skip docent.lua install (~/.hammerspoon)
   --no-launchd      Skip launchd plist install (binaries only)
+  --launch-daemon   Install a system LaunchDaemon (/Library/LaunchDaemons,
+                    starts at boot without GUI login; requires sudo)
   --version TAG     Install this release (e.g. v0.1.0) instead of the latest
   --from-source     Build from this checkout (needs Go, and Node for local)
   --no-build        Install nothing (reuse existing binaries in BIN_DIR)

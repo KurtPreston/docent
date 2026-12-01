@@ -11,6 +11,7 @@ import (
 // fakeSystem records what restarting would do instead of doing it.
 type fakeSystem struct {
 	os       string
+	root     bool
 	paths    map[string]bool
 	outputs  map[string]string // "name args..." -> output; missing means the command fails
 	errs     map[string]error  // optional explicit command errors paired with outputs
@@ -25,8 +26,13 @@ type fakeSystem struct {
 	started []Launch
 }
 
-func (f *fakeSystem) goos() string                     { return f.os }
-func (f *fakeSystem) uid() int                         { return 501 }
+func (f *fakeSystem) goos() string { return f.os }
+func (f *fakeSystem) uid() int {
+	if f.root {
+		return 0
+	}
+	return 501
+}
 func (f *fakeSystem) pid() int                         { return f.self }
 func (f *fakeSystem) exists(p string) bool             { return f.paths[p] }
 func (f *fakeSystem) installed(p string) (bool, error) { return f.paths[p], nil }
@@ -68,13 +74,21 @@ func (f *fakeSystem) run(name string, args ...string) (string, error) {
 		if !strings.HasSuffix(cmd, TunnelLabel) {
 			f.procs = []process{{PID: 4242, Exe: bin, Args: []string{bin}}}
 			f.outputs["systemctl --user show --property=MainPID --value docentd.service"] = "4242"
-			f.outputs["launchctl print gui/501/com.docent.docentd"] = "program = " + bin + "\nstate = running\npid = 4242"
+			if strings.Contains(cmd, " system") {
+				f.outputs["launchctl print system/com.docent.docentd"] = "program = " + bin + "\nstate = running\npid = 4242"
+			} else {
+				f.outputs["launchctl print gui/501/com.docent.docentd"] = "program = " + bin + "\nstate = running\npid = 4242"
+			}
 		}
 	}
 	if strings.Contains(cmd, " stop ") || strings.Contains(cmd, " bootout ") {
 		f.procs = nil
 		f.outputs["systemctl --user show --property=MainPID --value docentd.service"] = "0"
-		delete(f.outputs, "launchctl print gui/501/com.docent.docentd")
+		if strings.Contains(cmd, " system/") {
+			delete(f.outputs, "launchctl print system/com.docent.docentd")
+		} else {
+			delete(f.outputs, "launchctl print gui/501/com.docent.docentd")
+		}
 	}
 	return out, nil
 }
