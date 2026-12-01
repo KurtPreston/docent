@@ -109,7 +109,7 @@ func inspectLaunchd(d Daemon, home string) (Daemon, error) {
 		tunnel, terr := sys.run("launchctl", "print", launchdTarget(TunnelLabel))
 		d.TunnelAgent = terr == nil && serviceValue(tunnel, "state") == "running" &&
 			sameFile(serviceValue(tunnel, "program"), filepath.Join(filepath.Dir(d.Binary), "docent-tunnel"))
-	} else if !strings.Contains(strings.ToLower(out), "could not find service") {
+	} else if !isLaunchdNotLoaded(out) {
 		return d, fmt.Errorf("cannot inspect LaunchAgent: %w: %s", err, trimmed(out))
 	}
 	if home == "" {
@@ -130,4 +130,14 @@ func inspectLaunchd(d Daemon, home string) (Daemon, error) {
 		d.Manager = ManagerLaunchd
 	}
 	return d, nil
+}
+
+// isLaunchdNotLoaded reports whether launchctl print failed because the service
+// is unloaded or the user's GUI login domain is unavailable (such as over SSH
+// without an active graphical session).
+func isLaunchdNotLoaded(out string) bool {
+	lower := strings.ToLower(out)
+	return strings.Contains(lower, "could not find service") ||
+		strings.Contains(lower, "could not find domain") ||
+		strings.Contains(lower, "domain does not support specified action")
 }

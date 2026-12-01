@@ -13,6 +13,7 @@ type fakeSystem struct {
 	os       string
 	paths    map[string]bool
 	outputs  map[string]string // "name args..." -> output; missing means the command fails
+	errs     map[string]error  // optional explicit command errors paired with outputs
 	procs    []process
 	self     int
 	dead     bool // started processes exit immediately
@@ -57,6 +58,9 @@ func (f *fakeSystem) run(name string, args ...string) (string, error) {
 		}
 	}
 	out, ok := f.outputs[cmd]
+	if err, hasErr := f.errs[cmd]; hasErr {
+		return out, err
+	}
 	if !ok {
 		return "Could not find service", errors.New("exit status 1")
 	}
@@ -316,4 +320,75 @@ func TestStartFallsBackToABackgroundProcess(t *testing.T) {
 	if got := strings.Join(l.Args, " "); got != bin+" -config /c/docentd.yaml" || l.Dir != "/c" || l.LogPath != "/c/docentd.log" {
 		t.Fatalf("started %+v", l)
 	}
+}
+
+func TestInspectLaunchdWithoutGUIDomain(t *testing.T) {
+	const printCmd = "launchctl print gui/501/com.docent.docentd"
+	const plist = "/home/me/Library/LaunchAgents/com.docent.docentd.plist"
+
+	// Unavailable GUI login domain errors should be treated as unloaded
+	for _, tc := range []struct {
+		name string
+		out  string
+		err  error
+	}{
+		{
+			name: "domain action unsupported (125)",
+			out:  "Could not print domain: 125: Domain does not support specified action",
+			err:  errors.New("exit status 125"),
+		},
+		{
+			name: "domain missing (112)",
+			out:  "Bad request.\nCould not find domain for user gui: 501",
+			err:  errors.New("exit status 112"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeSystem{
+				os:      "darwin",
+				paths:   map[string]bool{plist: true},
+				outputs: map[string]string{printCmd: tc.out, "plutil -extract ProgramArguments.0 raw -o - " + plist: bin},
+				errs:    map[string]error{printCmd: tc.err},
+			}
+			useFake(t, f)
+
+			d, err := inspect(StartOptions{Binary: bin, Home: "/home/me"})
+			if err != nil || d.Running || d.Manager != ManagerLaunchd {
+				t.Fatalf("inspect = %+v, %v; want stopped launchd", d, err)
+			}
+			// Without a running daemon, Detect succeeds with ManagerNone
+			f.paths[plist] = false
+			if d, err := Detect(bin); err != nil || d.Manager != ManagerNone {
+				t.Fatalf("Detect = %+v, %v; want none", d, err)
+			}
+		})
+	}
+
+	// Running unmanaged process still conflicts with an installed plist
+	t.Run("running process conflicts with plist", func(t *testing.T) {
+		f := &fakeSystem{
+			os:      "darwin",
+			paths:   map[string]bool{plist: true},
+			procs:   []process{{PID: 13, Exe: bin, Args: []string{bin}}},
+			outputs: map[string]string{printCmd: "Could not print domain: 125: Domain does not support specified action", "plutil -extract ProgramArguments.0 raw -o - " + plist: bin},
+			errs:    map[string]error{printCmd: errors.New("exit status 125")},
+		}
+		useFake(t, f)
+		if _, err := inspect(StartOptions{Binary: bin, Home: "/home/me"}); err == nil {
+			t.Fatal("expected conflict between running process and installed plist")
+		}
+	})
+
+	// Unexpected launchctl errors are still surfaced
+	t.Run("unexpected error fails", func(t *testing.T) {
+		f := &fakeSystem{
+			os:      "darwin",
+			outputs: map[string]string{printCmd: "permission denied"},
+			errs:    map[string]error{printCmd: errors.New("exit status 1")},
+		}
+		useFake(t, f)
+		if _, err := Inspect(bin); err == nil || !strings.Contains(err.Error(), "cannot inspect LaunchAgent") {
+			t.Fatalf("Inspect error = %v; want launchd inspect failure", err)
+		}
+	})
 }
