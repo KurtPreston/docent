@@ -183,7 +183,8 @@ func flagValue(args []string, name string) string {
 func (st hubState) search(dir string, args []string) int {
 	var updatedFrom, createdTo time.Time
 	order := "updated"
-	for _, tok := range strings.Fields(flagValue(args, "q")) {
+	q := flagValue(args, "q")
+	for _, tok := range strings.Fields(q) {
 		switch {
 		case strings.HasPrefix(tok, "updated:>="):
 			updatedFrom = parseGitHubTime(strings.TrimPrefix(tok, "updated:>="))
@@ -197,7 +198,7 @@ func (st hubState) search(dir string, args []string) int {
 		fmt.Fprintln(os.Stderr, "fakehub: slice search failed")
 		return 1
 	}
-	if st.Flaky > 0 && searchCalls(dir)%st.Flaky == 0 {
+	if st.Flaky > 0 && searchCalls(dir, q)%st.Flaky == 0 {
 		fmt.Fprintln(os.Stderr, "gh: HTTP 502")
 		return 1
 	}
@@ -232,10 +233,23 @@ func (st hubState) search(dir string, args []string) int {
 	return 0
 }
 
-// searchCalls counts the search calls logged so far, this one included.
-func searchCalls(dir string) int {
+// searchCalls counts the search calls logged so far for query q, this one
+// included, so concurrent searches with different queries don't shift each
+// other's parity.
+func searchCalls(dir, q string) int {
 	b, _ := os.ReadFile(filepath.Join(dir, "calls.log"))
-	return strings.Count(string(b), "q=is:pr is:open")
+	n := 0
+	const prefix = "api graphql -f q="
+	for _, line := range strings.Split(string(b), "\n") {
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		got, _, _ := strings.Cut(strings.TrimPrefix(line, prefix), " -f")
+		if got == q {
+			n++
+		}
+	}
+	return n
 }
 
 // page renders one search page.
