@@ -2,9 +2,13 @@ package collectors
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/KurtPreston/docent/libs/config/userdata"
 )
 
 // TestCollectStateRunsPlainSearchesInTurn proves the plain `gh search prs`
@@ -59,5 +63,89 @@ func TestCollectStateReportsFirstFailingSearchInOrder(t *testing.T) {
 	}
 	if want := "search \"is:pr is:open repo:my-org/my-repo"; !strings.Contains(err.Error(), want) {
 		t.Fatalf("want the watch search's error first, got: %v", err)
+	}
+}
+
+// TestRunPRSearchRetriesSecondaryRateLimit verifies runPRSearch retries a
+// secondary rate limit and returns the rows once a later attempt succeeds,
+// while failing immediately on non-transient 403 errors.
+func TestRunPRSearchRetriesSecondaryRateLimit(t *testing.T) {
+	dir := t.TempDir()
+	counter := filepath.Join(dir, "count")
+	script := `#!/bin/sh
+n=0
+if [ -f "$COUNT_FILE" ]; then n=$(cat "$COUNT_FILE"); fi
+n=$((n + 1))
+echo "$n" > "$COUNT_FILE"
+if [ "$n" -eq 1 ]; then
+  echo "$FIRST_ERR" >&2
+  exit 1
+fi
+echo '[{"title":"Fix bug","url":"https://github.com/my-org/my-repo/pull/9"}]'
+`
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("COUNT_FILE", counter)
+
+	// Secondary rate limit is retried and succeeds on the second attempt
+	t.Setenv("FIRST_ERR", "HTTP 403: You have exceeded a secondary rate limit. Please wait a few minutes before you try again.")
+	ctx := withSearchGate(context.Background())
+	collector := GitHubCollector{}
+	rows, err := collector.runPRSearch(ctx, os.Environ(), userdata.Directive{ID: "github"}, &CollectOpts{}, []string{"search", "prs"})
+	if err != nil {
+		t.Fatalf("runPRSearch: %v", err)
+	}
+	if len(rows) != 1 || rows[0].URL != "https://github.com/my-org/my-repo/pull/9" {
+		t.Fatalf("unexpected rows: %+v", rows)
+	}
+	raw, _ := os.ReadFile(counter)
+	if got := strings.TrimSpace(string(raw)); got != "2" {
+		t.Fatalf("attempts = %q, want 2", got)
+	}
+
+	// Non-transient 403 fails on the first attempt without retrying
+	_ = os.Remove(counter)
+	t.Setenv("FIRST_ERR", "HTTP 403: Resource not accessible by integration")
+	if _, err := collector.runPRSearch(ctx, os.Environ(), userdata.Directive{ID: "github"}, &CollectOpts{}, []string{"search", "prs"}); err == nil {
+		t.Fatal("want error for non-transient 403")
+	}
+	raw, _ = os.ReadFile(counter)
+	if got := strings.TrimSpace(string(raw)); got != "1" {
+		t.Fatalf("attempts = %q, want 1", got)
+	}
+}
+
+// TestSearchGateSpacesConsecutiveCalls verifies the search gate waits
+// searchGateGap between consecutive searches and stops waiting if ctx cancels.
+func TestSearchGateSpacesConsecutiveCalls(t *testing.T) {
+	prev := searchGateGap
+	searchGateGap = 30 * time.Millisecond
+	t.Cleanup(func() { searchGateGap = prev })
+
+	ctx := withSearchGate(context.Background())
+	release, err := acquireSearchGate(ctx)
+	if err != nil {
+		t.Fatalf("first acquire: %v", err)
+	}
+	release()
+
+	start := time.Now()
+	release, err = acquireSearchGate(ctx)
+	if err != nil {
+		t.Fatalf("second acquire: %v", err)
+	}
+	elapsed := time.Since(start)
+	release()
+	if elapsed < 20*time.Millisecond {
+		t.Fatalf("second acquire waited %v, want at least ~30ms", elapsed)
+	}
+
+	// A canceled context aborts the wait immediately
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := acquireSearchGate(canceled); err != context.Canceled {
+		t.Fatalf("canceled acquire = %v, want context.Canceled", err)
 	}
 }
