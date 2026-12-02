@@ -244,12 +244,14 @@ func TestFilterTouchingListsOnlyLargeMisses(t *testing.T) {
 func TestIsTransient(t *testing.T) {
 	// Server failures and cut-off replies pass; client errors and others don't
 	for msg, want := range map[string]bool{
-		"gh: HTTP 502":                  true,
-		"HTTP 503: Service Unavailable": true,
-		"unexpected end of JSON input":  true,
-		"gh: HTTP 404":                  false,
-		"HTTP 422: Validation Failed":   false,
-		"fakehub: slice search failed":  false,
+		"gh: HTTP 502":                                     true,
+		"HTTP 503: Service Unavailable":                    true,
+		"unexpected end of JSON input":                     true,
+		"HTTP 403: You have exceeded a secondary rate limit": true,
+		"HTTP 403: Resource not accessible by integration": false,
+		"gh: HTTP 404":                                     false,
+		"HTTP 422: Validation Failed":                      false,
+		"fakehub: slice search failed":                     false,
 	} {
 		if got := IsTransient(errors.New(msg)); got != want {
 			t.Errorf("IsTransient(%q) = %v, want %v", msg, got, want)

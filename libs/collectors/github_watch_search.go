@@ -124,26 +124,59 @@ func (c GitHubCollector) fetchWatchPage(ctx context.Context, run ghRun, q, after
 // pages, so without retries one bad page would fail the whole collection.
 var ghRetryBackoff = []time.Duration{2 * time.Second, 5 * time.Second}
 
+// ghRateLimitBackoff is how long to wait before retrying a gh call that hit
+// GitHub's secondary rate limit, which needs longer to cool down than a 5xx.
+var ghRateLimitBackoff = []time.Duration{15 * time.Second, 30 * time.Second}
+
 // retryGH runs attempt, retrying it after each backoff while it fails in a way
 // IsTransient recognizes. It returns the last attempt's error.
 func retryGH(ctx context.Context, run ghRun, attempt func() error) error {
 	for i := 0; ; i++ {
 		err := attempt()
-		if err == nil || i >= len(ghRetryBackoff) || !IsTransient(err) || ctx.Err() != nil {
+		if err == nil || !IsTransient(err) || ctx.Err() != nil {
+			return err
+		}
+		backoff := ghRetryBackoff
+		if isSecondaryRateLimit(err) {
+			backoff = ghRateLimitBackoff
+		}
+		if i >= len(backoff) {
 			return err
 		}
 		loggerFor(run.opts, run.directive.ID).Note("github: retrying after %v", err)
 		select {
 		case <-ctx.Done():
 			return err
-		case <-time.After(ghRetryBackoff[i]):
+		case <-time.After(backoff[i]):
 		}
 	}
 }
 
 // transientPattern matches the failures a server or network usually gets past
-// within seconds: a 5xx status, or a reply cut off before its JSON ended.
-var transientPattern = regexp.MustCompile(`(?i)\bHTTP 5\d\d\b|unexpected end of JSON input|unexpected EOF|connection reset by peer|i/o timeout`)
+// within seconds: a 5xx status, a reply cut off before its JSON ended, or
+// GitHub's secondary rate limit.
+var transientPattern = regexp.MustCompile(`(?i)\bHTTP 5\d\d\b|unexpected end of JSON input|unexpected EOF|connection reset by peer|i/o timeout|secondary rate limit`)
+
+// secondaryRateLimitPattern matches GitHub's secondary rate limit responses.
+var secondaryRateLimitPattern = regexp.MustCompile(`(?i)secondary rate limit`)
+
+// errorText returns err's message together with any exec stderr.
+func errorText(err error) string {
+	msg := err.Error()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		msg += " " + string(exit.Stderr)
+	}
+	return msg
+}
+
+// isSecondaryRateLimit reports whether err is a GitHub secondary rate limit.
+func isSecondaryRateLimit(err error) bool {
+	if err == nil {
+		return false
+	}
+	return secondaryRateLimitPattern.MatchString(errorText(err))
+}
 
 // IsTransient reports whether err looks like a passing server or network
 // failure that retrying, or the next collection, is likely to get past.
@@ -151,12 +184,7 @@ func IsTransient(err error) bool {
 	if err == nil {
 		return false
 	}
-	msg := err.Error()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		msg += " " + string(exit.Stderr)
-	}
-	return transientPattern.MatchString(msg)
+	return transientPattern.MatchString(errorText(err))
 }
 
 // searchWatchWindows lists every open PR a watch query matches, past GitHub
