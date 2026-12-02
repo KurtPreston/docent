@@ -245,3 +245,43 @@ func TestAzurePipelinesBuildFailureWithoutParser(t *testing.T) {
 		}
 	}
 }
+
+func TestAzurePipelinesEmptyTimelineNoContent(t *testing.T) {
+	finish := time.Date(2026, 1, 2, 11, 0, 0, 0, time.UTC)
+	timelineStatus := http.StatusNoContent
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/builds"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"value": []map[string]any{{
+				"id": 601, "buildNumber": "20260102.9", "status": "completed", "result": "failed",
+				"reason": "pullRequest", "sourceBranch": "refs/pull/99/merge", "sourceVersion": "mergesha",
+				"finishTime": finish, "definition": map[string]any{"id": 7, "name": "web-e2e"},
+				"repository": map[string]any{"id": "acme/web", "type": "GitHub", "url": "https://github.com:443/acme/web"},
+			}}})
+		case strings.HasSuffix(r.URL.Path, "/timeline"):
+			w.WriteHeader(timelineStatus)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	// A 204 timeline (build failed before any tasks ran) yields a build_failure
+	now := finish.Add(time.Hour)
+	c := adoTestCollector(now)
+	d := adoTestDirective(srv.URL)
+	items, err := c.CollectEvents(context.Background(), d, &CollectOpts{Since: finish.Add(-time.Hour)})
+	if err != nil {
+		t.Fatalf("204 timeline failed: %v", err)
+	}
+	if len(items) != 1 || items[0].Kind != "build_failure" || items[0].Fields["build_id"] != "601" {
+		t.Fatalf("items = %+v", items)
+	}
+
+	// An empty 200 body still fails JSON parsing rather than being ignored
+	timelineStatus = http.StatusOK
+	if _, err := c.CollectEvents(context.Background(), d, &CollectOpts{Since: finish.Add(-time.Hour)}); err == nil {
+		t.Fatal("want parse error for empty 200 timeline")
+	}
+}
