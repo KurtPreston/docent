@@ -126,7 +126,7 @@ var ghRetryBackoff = []time.Duration{2 * time.Second, 5 * time.Second}
 
 // ghRateLimitBackoff is how long to wait before retrying a gh call that hit
 // GitHub's secondary rate limit, which needs longer to cool down than a 5xx.
-var ghRateLimitBackoff = []time.Duration{15 * time.Second, 30 * time.Second}
+var ghRateLimitBackoff = []time.Duration{15 * time.Second, 30 * time.Second, 60 * time.Second}
 
 // retryGH runs attempt, retrying it after each backoff while it fails in a way
 // IsTransient recognizes. It returns the last attempt's error.

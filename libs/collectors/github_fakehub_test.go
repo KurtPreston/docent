@@ -63,7 +63,7 @@ func TestMain(m *testing.M) {
 	}
 	// Retry transient gh failures at once rather than after real delays
 	ghRetryBackoff = []time.Duration{0, 0}
-	ghRateLimitBackoff = []time.Duration{0, 0}
+	ghRateLimitBackoff = []time.Duration{0, 0, 0}
 	searchGateGap = 0
 	os.Exit(testenv.Run(m))
 }

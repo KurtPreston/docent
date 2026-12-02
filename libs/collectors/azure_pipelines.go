@@ -514,9 +514,14 @@ func (c AzurePipelinesCollector) listBuilds(ctx context.Context, cfg adoConfig, 
 }
 
 func (c AzurePipelinesCollector) getJSON(ctx context.Context, rawURL, auth string, out any, opts *CollectOpts, directiveID string) error {
-	body, err := c.get(ctx, rawURL, auth, "application/json", opts, directiveID)
+	status, body, err := c.get(ctx, rawURL, auth, "application/json", opts, directiveID)
 	if err != nil {
 		return err
+	}
+	// ADO returns 204 No Content when a resource has no body, such as a
+	// timeline for a build that failed before any tasks ran.
+	if status == http.StatusNoContent {
+		return nil
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return fmt.Errorf("parse azure devops response from %s: %w", rawURL, err)
@@ -525,30 +530,30 @@ func (c AzurePipelinesCollector) getJSON(ctx context.Context, rawURL, auth strin
 }
 
 func (c AzurePipelinesCollector) getText(ctx context.Context, rawURL, auth string, opts *CollectOpts, directiveID string) (string, error) {
-	body, err := c.get(ctx, rawURL, auth, "text/plain", opts, directiveID)
+	_, body, err := c.get(ctx, rawURL, auth, "text/plain", opts, directiveID)
 	return string(body), err
 }
 
-func (c AzurePipelinesCollector) get(ctx context.Context, rawURL, auth, accept string, opts *CollectOpts, directiveID string) ([]byte, error) {
+func (c AzurePipelinesCollector) get(ctx context.Context, rawURL, auth, accept string, opts *CollectOpts, directiveID string) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 	req.Header.Set("Authorization", auth)
 	req.Header.Set("Accept", accept)
 	res, body, err := doAndReadHTTP(c.client(), req, 64<<20, opts, directiveID)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
 
 	// ADO answers an unauthenticated request with a redirect to its sign-in page
 	if res.StatusCode >= 300 && res.StatusCode < 400 || res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("azure devops %s for %s: not authorized (run `az login`, or check the PAT in credential_refs.token)", res.Status, rawURL)
+		return res.StatusCode, nil, fmt.Errorf("azure devops %s for %s: not authorized (run `az login`, or check the PAT in credential_refs.token)", res.Status, rawURL)
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, fmt.Errorf("azure devops %s: %s — %s", res.Status, rawURL, logparsers.Truncate(strings.TrimSpace(string(body)), 300))
+		return res.StatusCode, nil, fmt.Errorf("azure devops %s: %s — %s", res.Status, rawURL, logparsers.Truncate(strings.TrimSpace(string(body)), 300))
 	}
-	return body, nil
+	return res.StatusCode, body, nil
 }
 
 // authHeader picks PAT (Basic) auth when credential_refs.token resolves,
