@@ -104,6 +104,13 @@ restart counts too. A rate limit, such as GitHub's secondary limit on bursts
 of searches, usually clears by the next poll, so it fires only when the next
 collect fails too. See the [recipe](Automation-recipes.md#get-notified-when-a-collector-needs-attention).
 
+The generic [`mcp` collector](Reporting.md#mcp-tools-collector-mcp) emits ordinary
+event signals with configurable `source` and `kind`, and dotted scalar fields
+for `match.fields`. Its first successful poll seeds the same baseline as other
+event collectors. For failures, match `source: mcp` and `kind: collector_error`:
+error signals use the **collector type**, even when item signals use a server
+name or a configured source override.
+
 **A collect that outlasts its deadline is a failure too.** Each scheduled
 collect of a unit gets 60 seconds by default. One that runs out of time
 offers a `collector_error` saying so and logs the failure. It also never
