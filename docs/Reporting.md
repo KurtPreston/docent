@@ -70,6 +70,80 @@ directives:
       token: DOCENT_GITHUB_TOKEN
 ```
 
+## MCP tools (`collector: mcp`)
+
+Poll a read-only MCP tool through a CLI wrapper, without adding a service-specific
+collector. The wrapper must accept three positional arguments:
+`COMMAND SERVER TOOL JSON_ARGS`, write JSON to stdout, and exit non-zero on
+failure. Docent invokes it directly, not through a shell, and inherits the
+daemon's environment. The wrapper owns authentication and pagination; make sure
+it returns every item needed for the window. Choose a **read-only** tool:
+scheduled collection really invokes it.
+
+```yaml
+directives:
+  - id: notices
+    name: Tool notices
+    collector: mcp
+    enabled: true
+    config:
+      command: mcp-call
+      server: example-mcp-server
+      tool: search_items
+      args: '{"since":"{{.SinceDate}}","until":"{{.Until}}"}'
+      kind: notice
+      source: notices
+      items_path: data.items
+      id_field: id
+      title_field: title
+      summary_field: text
+      url_field: url
+      timestamp_field: created_at
+      author_field: author.name
+      timeout: 30s
+    events:
+      lookback: 7d
+      poll: { interval: 5m, on_load: true }
+```
+
+`command`, `server`, and `tool` are required. Everything else under `config` is
+optional and string-valued; `args` must be a **JSON object string**, not a YAML
+map. Its Go template placeholders are `{{.Since}}` and `{{.Until}}` (UTC
+RFC3339) and `{{.SinceDate}}` (UTC `YYYY-MM-DD`). The engine supplies the events
+window; returned timestamps outside it are excluded.
+
+| Option | Default / behavior |
+|--------|--------------------|
+| `args` | `{}` |
+| `kind`, `source` | `mcp_item`, configured server name |
+| `items_path` | Root array, then `messages.matches`, `items`, or `results`. Explicit dot paths must resolve to an array of objects. |
+| `id_field` | `id`, `uid`, `ts`, `url`, then `permalink`; absent IDs use a deterministic content hash. |
+| `title_field` | `title`, `name`, `text`, `summary`, then item ID. |
+| `summary_field` | `summary`, `text`, then `description`. |
+| `url_field` | `url`, `permalink`, then `html_url`. |
+| `timestamp_field` | `observed_at`, `timestamp`, `ts`, `created_at`, then `updated_at`. Accepts RFC3339, `YYYY-MM-DD`, or Unix seconds (including fractions); missing values use the poll window end. Invalid timestamps fail the collect. |
+| `author_field` | `author.name`, `author`, `user.name`, `user`, then `username`; sets the signal author and `fields.author`. |
+| `timeout` | `30s`, a positive per-command duration, also bounded by the events unit's `poll.timeout`. |
+
+All extraction fields accept dot paths. Explicit paths replace the corresponding
+fallback search. JSON string, number, and boolean values are preserved in signal
+`fields`; nested objects are flattened to dotted keys for `match.fields` and
+action templates. Arrays and nulls are not included in fields. MCP collection
+does not infer personal ownership or change its query for different scopes;
+the configured tool arguments choose what is relevant.
+
+Both raw JSON and MCP `{"content":[{"type":"text","text":"..."}]}` results work.
+Each text block must contain JSON with the same item-array shape; their items
+are combined. Stable IDs are `mcp:<directive-id>:<item-id>`, so repeated polls
+dedupe and restarts seed the existing automation baseline. Prefer `id_field`
+when available: a hash-only item whose content changes has a new ID.
+
+`docent-setup check` verifies the executable and configuration **without calling
+the tool**; it does not verify authentication. Command failures (including
+stderr), timeouts, invalid JSON, and MCP `isError` results fail collection so
+the existing [`collector_error` automations](Automations.md#triggers) can alert.
+The collector supports `events` only, not `state`.
+
 ## Modes
 
 Modes are declarative: every run is described by an `ExecutionMode` value that bundles a **lookback window**, an optional **formatter** override, an **LLM prompt**, a **scope**, and an optional **collector allow-list**. Built-in modes ship with the binary; users can declare additional modes in `~/.config/docent/config.yaml` under `execution_modes:`.

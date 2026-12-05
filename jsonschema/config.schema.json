@@ -667,6 +667,9 @@
               "$ref": "#/$defs/directive.slack"
             },
             {
+              "$ref": "#/$defs/directive.mcp"
+            },
+            {
               "$ref": "#/$defs/directive.webhook"
             },
             {
@@ -1242,6 +1245,98 @@
         }
       },
       "required": ["collector", "credential_refs"]
+    },
+    "directive.mcp": {
+      "type": "object",
+      "required": ["collector", "config"],
+      "properties": {
+        "collector": {
+          "type": "string",
+          "const": "mcp",
+          "x-docent-default-id": "mcp",
+          "x-docent-display-name": "MCP tool"
+        },
+        "state": false,
+        "config": {
+          "type": "object",
+          "required": ["command", "server", "tool"],
+          "properties": {
+            "command": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Executable path or command name; invoked directly with server, tool, and JSON args as three arguments.",
+              "x-docent-prompt": "MCP wrapper executable (e.g. mcp-call)"
+            },
+            "server": {
+              "type": "string",
+              "minLength": 1,
+              "x-docent-prompt": "MCP server name"
+            },
+            "tool": {
+              "type": "string",
+              "minLength": 1,
+              "x-docent-prompt": "MCP tool name (choose a read-only tool)"
+            },
+            "args": {
+              "type": "string",
+              "description": "JSON object string with optional Go template placeholders: Since and Until (UTC RFC3339), SinceDate (UTC YYYY-MM-DD). Defaults to {}.",
+              "x-docent-prompt": "Tool JSON arguments (optional)",
+              "x-docent-default": "{}"
+            },
+            "kind": {
+              "type": "string",
+              "description": "Signal kind (default mcp_item).",
+              "x-docent-setup-skip-prompt": true
+            },
+            "source": {
+              "type": "string",
+              "description": "Signal source override (default server name).",
+              "x-docent-setup-skip-prompt": true
+            },
+            "items_path": {
+              "type": "string",
+              "description": "Dot path to an item array, after unwrapping MCP text content. Unset tries a root array, messages.matches, items, or results.",
+              "x-docent-setup-skip-prompt": true
+            },
+            "id_field": {
+              "type": "string",
+              "description": "Item ID dot path. Unset tries id, uid, ts, url, permalink; missing IDs use a content hash.",
+              "x-docent-setup-skip-prompt": true
+            },
+            "title_field": {
+              "type": "string",
+              "description": "Title dot path. Unset tries title, name, text, summary, then the item ID.",
+              "x-docent-setup-skip-prompt": true
+            },
+            "summary_field": {
+              "type": "string",
+              "description": "Summary dot path. Unset tries summary, text, description.",
+              "x-docent-setup-skip-prompt": true
+            },
+            "url_field": {
+              "type": "string",
+              "description": "URL dot path. Unset tries url, permalink, html_url.",
+              "x-docent-setup-skip-prompt": true
+            },
+            "timestamp_field": {
+              "type": "string",
+              "description": "Timestamp dot path (RFC3339, YYYY-MM-DD, or Unix seconds). Unset tries observed_at, timestamp, ts, created_at, updated_at; absent timestamps use the poll window end.",
+              "x-docent-setup-skip-prompt": true
+            },
+            "author_field": {
+              "type": "string",
+              "description": "Author dot path. Unset tries author.name, author, user.name, user, username. Sets both author and fields.author.",
+              "x-docent-setup-skip-prompt": true
+            },
+            "timeout": {
+              "type": "string",
+              "description": "Positive per-command duration (default 30s).",
+              "x-docent-setup-skip-prompt": true
+            }
+          },
+          "additionalProperties": false
+        }
+      }
     },
     "directive.webhook": {
       "type": "object",
