@@ -155,6 +155,7 @@ func TestMCPCollectFailures(t *testing.T) {
 		{name: "bad text JSON", body: `echo '{"content":[{"type":"text","text":"not-json"}]}'`, want: "text content JSON"},
 		{name: "no text", body: `echo '{"content":[]}'`, want: "no JSON text"},
 		{name: "invalid timestamp", body: `echo '[{"timestamp":"yesterday"}]'`, want: "invalid timestamp"},
+		{name: "out of range timestamp", body: `echo '[{"timestamp":1e100}]'`, want: "invalid timestamp"},
 		{name: "bad timeout", config: map[string]string{"timeout": "0"}, want: "positive duration"},
 		{name: "bad template", config: map[string]string{"args": "{{"}, want: "template"},
 		{name: "unknown template key", config: map[string]string{"args": `{"date":"{{.Unknown}}"}`}, want: "template"},
@@ -212,6 +213,7 @@ func TestMCPHashCanonicalAndDirectiveScoped(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		item, err := mcpSignal(row.(map[string]any), directive, time.Now())
 		if err != nil {
 			t.Fatal(err)
@@ -225,5 +227,45 @@ func TestMCPHashCanonicalAndDirectiveScoped(t *testing.T) {
 	item, err := mcpSignal(map[string]any{"title": "Notice", "count": json.Number("2")}, directive, time.Now())
 	if err != nil || item.StableID == ids[0] {
 		t.Fatalf("IDs collide across directives: %+v, %v", item, err)
+	}
+}
+
+func TestMCPValidateDirective(t *testing.T) {
+	command := mcpTestCommand(t, "exit 99")
+	notExecutable := filepath.Join(t.TempDir(), "not-executable")
+	if err := os.WriteFile(notExecutable, []byte("not executable"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name   string
+		config map[string]string
+		field  string
+	}{
+		{name: "valid and does not run tool"},
+		{name: "missing command", config: map[string]string{"command": ""}, field: "config.command"},
+		{name: "missing server", config: map[string]string{"server": ""}, field: "config.server"},
+		{name: "missing tool", config: map[string]string{"tool": ""}, field: "config.tool"},
+		{name: "absent executable", config: map[string]string{"command": filepath.Join(t.TempDir(), "missing")}, field: "config.command"},
+		{name: "not executable", config: map[string]string{"command": notExecutable}, field: "config.command"},
+		{name: "directory", config: map[string]string{"command": t.TempDir()}, field: "config.command"},
+		{name: "bad timeout", config: map[string]string{"timeout": "-1s"}, field: "config.timeout"},
+		{name: "bad args", config: map[string]string{"args": `{"date":"{{.Missing}}"}`}, field: "config.args"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := map[string]string{"command": command, "server": "example-server", "tool": "search"}
+			for key, value := range tt.config {
+				config[key] = value
+			}
+			directive := userdata.Directive{ID: "inbox", Name: "Inbox", Collector: "mcp", Enabled: true, Config: config}
+			issues := NewRegistry(nil).Validate(context.Background(), []userdata.Directive{directive}, nil)
+			if tt.field == "" {
+				if len(issues) != 0 {
+					t.Fatalf("valid directive: %+v", issues)
+				}
+			} else if len(issues) != 1 || issues[0].Field != tt.field || issues[0].Collector != "mcp" || issues[0].Remediation == "" {
+				t.Fatalf("issues = %+v, want one for %s", issues, tt.field)
+			}
+		})
 	}
 }

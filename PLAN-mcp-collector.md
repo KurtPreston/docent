@@ -43,4 +43,8 @@ workspace and used it for formatting, builds, vet, and tests.
 
 ## Found bugs
 
-None.
+Events units sent the entire batch to automations, even for IDs that seeded the
+startup baseline. Items without source timestamps therefore replayed on their
+second poll. This is part of the effort: extract collection from the oversized
+engine module in a pure-move commit, then filter explicit stable event IDs
+before automation evaluation, preserving legacy timestamp-based activity.

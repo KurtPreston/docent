@@ -43,6 +43,35 @@ func mcpRequiredConfig(config map[string]string) error {
 	return nil
 }
 
+// ValidateDirective checks configuration without invoking a potentially mutating tool.
+func (c MCPCollector) ValidateDirective(_ context.Context, directive userdata.Directive, _ *ValidateOpts) []ValidationIssue {
+	var issues []ValidationIssue
+	add := func(field string, err error, remediation string) {
+		issues = append(issues, ValidationIssue{
+			DirectiveID: directive.ID, Field: "config." + field,
+			Message: err.Error(), Remediation: remediation,
+		})
+	}
+	for _, key := range []string{"command", "server", "tool"} {
+		if strings.TrimSpace(directive.Config[key]) == "" {
+			add(key, fmt.Errorf("config.%s is required for mcp collector", key), "Set the CLI command, server name, and tool name.")
+		}
+	}
+	if command := strings.TrimSpace(directive.Config["command"]); command != "" {
+		if _, err := exec.LookPath(command); err != nil {
+			add("command", err, "Install the wrapper on PATH or specify its executable path; do not include arguments.")
+		}
+	}
+	if _, err := mcpTimeout(directive.Config); err != nil {
+		add("timeout", err, "Use a positive duration such as 30s.")
+	}
+	now := time.Now()
+	if _, err := mcpArgs(directive.Config["args"], now.Add(-time.Hour), now); err != nil {
+		add("args", err, "Use a JSON object with optional {{.Since}}, {{.SinceDate}}, and {{.Until}} placeholders.")
+	}
+	return issues
+}
+
 func mcpArgs(raw string, since, until time.Time) (string, error) {
 	if strings.TrimSpace(raw) == "" {
 		raw = "{}"
@@ -114,7 +143,7 @@ func (c MCPCollector) CollectEvents(ctx context.Context, directive userdata.Dire
 		if err != nil {
 			return nil, fmt.Errorf("mcp item %d: %w", i, err)
 		}
-		if !since.IsZero() && item.ObservedAt.Before(since) || item.ObservedAt.After(until) {
+		if (!since.IsZero() && item.ObservedAt.Before(since)) || item.ObservedAt.After(until) {
 			continue
 		}
 		items = append(items, item)
@@ -265,7 +294,8 @@ func mcpTimestamp(raw string) (time.Time, error) {
 			return stamp, nil
 		}
 	}
-	if seconds, err := strconv.ParseFloat(raw, 64); err == nil && !math.IsNaN(seconds) && !math.IsInf(seconds, 0) {
+	// Keep Unix timestamps within the range JSON can serialize as RFC3339.
+	if seconds, err := strconv.ParseFloat(raw, 64); err == nil && seconds >= -62167219200 && seconds < 253402300800 {
 		whole, fraction := math.Modf(seconds)
 		return time.Unix(int64(whole), int64(fraction*1e9)).UTC(), nil
 	}

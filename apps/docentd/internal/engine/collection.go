@@ -105,10 +105,9 @@ func (e *Engine) collectUnit(ctx context.Context, u *unit) {
 			nextEntities = e.entitiesByID(signals)
 			e.entitySnapshots[snapKey] = nextEntities
 		} else {
-			// Events units: the collector already returns the window since
-			// watermark; treat the whole batch as new for automation matching
-			// (dedupe/cooldown in the dispatcher prevents re-fires).
-			newSignals = signals
+			// Explicit event IDs dedupe even when a tool returns overlapping
+			// windows or lacks timestamps. Legacy rows still use the watermark.
+			newSignals = filterNewEventSignals(signals, prevIDs)
 			u.signals = mergeEvents(u.signals, signals, cutoff)
 			u.watermark = now
 		}
@@ -142,4 +141,19 @@ func (e *Engine) collectUnit(ctx context.Context, u *unit) {
 			e.evaluateExistingEntities(ctx, nextEntities)
 		}
 	}
+}
+
+func filterNewEventSignals(signals []model.Signal, prev map[string]struct{}) []model.Signal {
+	var out []model.Signal
+	seen := make(map[string]bool, len(signals))
+	for _, signal := range signals {
+		if signal.StableID != "" {
+			if _, exists := prev[signal.StableID]; exists || seen[signal.StableID] {
+				continue
+			}
+			seen[signal.StableID] = true
+		}
+		out = append(out, signal)
+	}
+	return out
 }
