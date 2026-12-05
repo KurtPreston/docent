@@ -38,7 +38,8 @@ identical, and document configuration and automation behavior.
 
 ## Obstacles
 
-None.
+The environment had no Go executable. Installed Go 1.23.12 in the session
+workspace and used it for formatting, builds, vet, and tests.
 
 ## Found bugs
 
