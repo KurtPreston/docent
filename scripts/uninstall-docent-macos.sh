@@ -94,7 +94,8 @@ done
 
 # --- Binaries and logs --------------------------------------------------------
 remove_paths "$BIN_DIR/docent" "$BIN_DIR/docentd" "$BIN_DIR/docent-tunnel" \
-  "$LOG_DIR/docentd.log" "$LOG_DIR/docent-tunnel.log"
+  "$LOG_DIR/docentd.log" "$LOG_DIR/docent-tunnel.log" \
+  "${XDG_CONFIG_HOME:-$HOME/.config}/sup/tools.d/docent.json"
 
 # --- Hammerspoon launcher -----------------------------------------------------
 # Drop docent.lua and its require line; delete init.lua if nothing else is left.

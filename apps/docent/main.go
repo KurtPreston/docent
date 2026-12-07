@@ -55,6 +55,13 @@ func (a app) run(args []string) int {
 	if errors.Is(err, errStopped) {
 		return 3
 	}
+	var coded exitError
+	if errors.As(err, &coded) {
+		if coded.err != nil {
+			fmt.Fprintln(a.err, "docent:", coded.err)
+		}
+		return coded.code
+	}
 	fmt.Fprintln(a.err, "docent:", err)
 	var usage usageError
 	if errors.As(err, &usage) {
@@ -70,6 +77,20 @@ func (a app) help() {
 type usageError struct{ error }
 
 func (e usageError) Unwrap() error { return e.error }
+
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e exitError) Error() string {
+	if e.err != nil {
+		return e.err.Error()
+	}
+	return fmt.Sprintf("exit %d", e.code)
+}
+
+func (e exitError) Unwrap() error { return e.err }
 
 func (a app) flags(name string) *flag.FlagSet {
 	fs := flag.NewFlagSet("docent "+name, flag.ContinueOnError)

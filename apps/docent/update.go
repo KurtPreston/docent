@@ -17,6 +17,7 @@ type updateOptions struct {
 	target         string
 	force          bool
 	check          bool
+	exitCode       bool
 	restart        string
 	configDir      string
 	configOverride bool
@@ -28,10 +29,14 @@ func (a app) runUpdate(args []string) error {
 	fs.StringVar(&o.target, "version", os.Getenv("DOCENT_VERSION"), "release tag (default: latest)")
 	fs.BoolVar(&o.force, "force", false, "reinstall or replace a source build")
 	fs.BoolVar(&o.check, "check", false, "only report the available release")
+	fs.BoolVar(&o.exitCode, "exit-code", false, "with --check, exit 0=update available, 1=up to date, 2=source build, 3=error")
 	fs.StringVar(&o.restart, "restart", "auto", "auto or never")
 	fs.StringVar(&o.configDir, "config-dir", docentconfig.DefaultDir(), "config directory for a new unmanaged daemon")
 	if err := parseFlags(fs, args); err != nil {
 		return err
+	}
+	if o.exitCode && !o.check {
+		return usageError{fmt.Errorf("--exit-code requires --check")}
 	}
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "config-dir" {
@@ -52,17 +57,31 @@ func (a app) runUpdate(args []string) error {
 }
 
 func (a app) update(u *selfupdate.Updater, o updateOptions) error {
+	if o.check && o.exitCode && !buildinfo.IsRelease() && !o.force {
+		fmt.Fprintln(a.out, "source build")
+		return exitError{code: 2}
+	}
 	tag := o.target
 	if tag == "" {
 		var err error
 		tag, err = u.LatestTag()
 		if err != nil {
+			if o.check && o.exitCode {
+				return exitError{code: 3, err: err}
+			}
 			return err
 		}
 	}
 	current := buildinfo.CurrentVersion()
 	upToDate := selfupdate.SameVersion(current, tag)
 	if o.check {
+		if o.exitCode {
+			if upToDate && !o.force {
+				return exitError{code: 1}
+			}
+			fmt.Fprintf(a.out, "%s -> %s\n", current, tag)
+			return nil
+		}
 		fmt.Fprintf(a.out, "Installed: %s\nAvailable: %s\n", buildinfo.String(), tag)
 		return nil
 	}

@@ -643,6 +643,19 @@ if [ "$RUN_BACKGROUND" -eq 1 ]; then
   start_docentd_background
 fi
 
+# --- Register with sup --------------------------------------------------------
+sup_tools_dir="${XDG_CONFIG_HOME:-$HOME/.config}/sup/tools.d"
+if [ "$DRY_RUN" -eq 0 ]; then
+  mkdir -p "$sup_tools_dir"
+  cat <<'EOF' > "$sup_tools_dir/docent.json"
+{
+  "name": "docent",
+  "check": "docent update --check --exit-code",
+  "update": "docent update"
+}
+EOF
+fi
+
 # --- Doctor + health ----------------------------------------------------------
 if [ "$DRY_RUN" -eq 0 ]; then
   log "running doctor"

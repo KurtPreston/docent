@@ -22,6 +22,8 @@ func TestCommandExitCodes(t *testing.T) {
 		{[]string{"doctor", "--help"}, 0}, {[]string{"doctor", "--bogus"}, 2},
 		{[]string{"install-hooks", "--check", "extra"}, 2},
 		{[]string{"update", "--restart", "always"}, 2},
+		{[]string{"update", "--exit-code"}, 2},
+		{[]string{"update", "--check", "--exit-code"}, 2},
 		{[]string{"update", "extra"}, 2},
 	} {
 		t.Run(strings.Join(tt.args, "_"), func(t *testing.T) {
