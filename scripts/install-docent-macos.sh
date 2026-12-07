@@ -973,4 +973,17 @@ if [ "$INSTALL_HAMMERSPOON" -eq 1 ]; then
   install_hammerspoon
 fi
 
+# Register docent with sup (personal updater).
+sup_tools_dir="${XDG_CONFIG_HOME:-$HOME/.config}/sup/tools.d"
+if [ "$DRY_RUN" -eq 0 ]; then
+  mkdir -p "$sup_tools_dir"
+  cat <<'EOF' > "$sup_tools_dir/docent.json"
+{
+  "name": "docent",
+  "check": "docent update --check --exit-code",
+  "update": "docent update"
+}
+EOF
+fi
+
 . "$ROOT/scripts/lib/macos-report.sh"
