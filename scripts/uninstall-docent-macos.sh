@@ -27,7 +27,7 @@ usage() {
   cat <<'EOF'
 Usage: uninstall-docent-macos.sh [options]
 
-Removes what install-docent-macos.sh installed: the docent CLI, docentd and docent-tunnel
+Removes the docent forward (not tunneld), the docent CLI, docentd and legacy
 LaunchAgents, binaries, and logs; the Hammerspoon launcher; the Cursor
 agent-activity hook (other hooks in hooks.json are kept); and the docent IDE
 extension plus its docent.* editor settings. The window manager (wsm) is a
@@ -78,6 +78,9 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+. "$(dirname "$0")/lib/macos-forward.sh"
+remove_docent_forward
 
 # --- LaunchAgents and LaunchDaemons -------------------------------------------
 # Stop each service before deleting its plist so launchd doesn't restart it.

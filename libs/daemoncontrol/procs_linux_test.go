@@ -71,7 +71,7 @@ func TestReadProcPreservesBackgroundLaunch(t *testing.T) {
 	if err != nil || d.Manager != ManagerProcess {
 		t.Fatalf("Detect = %+v, %v", d, err)
 	}
-	if err := d.Restart(io.Discard, false); err != nil {
+	if err := d.Restart(io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	restarted, err := Detect(binary)

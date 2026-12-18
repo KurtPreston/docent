@@ -131,7 +131,7 @@ func (a app) restartAfterUpdate(o updateOptions, daemon daemoncontrol.Daemon, re
 	}
 	if daemon.Manager != daemoncontrol.ManagerNone {
 		fmt.Fprintf(a.out, "Restarting docentd (%s)...\n", daemon.Describe())
-		return daemon.Restart(a.out, contains(res.Updated, "docent-tunnel"))
+		return daemon.Restart(a.out)
 	}
 	if !a.terminal {
 		fmt.Fprintln(a.out, "docentd isn't running. Start it with: docent start")

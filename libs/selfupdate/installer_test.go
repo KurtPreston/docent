@@ -131,10 +131,35 @@ func TestMacInstallerSelectsLocalOrClientBinaries(t *testing.T) {
 	else
 	  [ ! -e "$BINDIR/docentd" ]
 	fi
-	if [ "$USE_TUNNEL" = 1 ]; then
-	  [ -x "$BINDIR/docent-tunnel" ]
-	fi
+	[ ! -e "$BINDIR/docent-tunnel" ]
 	`, tt.mode, tt.tunnel))
 		})
+	}
+
+}
+
+func TestMacForwardOwnership(t *testing.T) {
+	out := runInstallerHelper(t, `
+	. "$(dirname "$HELPER")/macos-forward.sh"
+	tunneld() {
+	  if [ "$1" = list ]; then
+	    printf 'docent-other\tlab\t9000 -> 9000\n%s\n' "$entry"
+	  else
+	    echo "$*"
+	  fi
+	}
+	SSH_HOST=lab DOCENT_PORT=8000 USE_TUNNEL=1 INSTALL_LAUNCHD=1
+	configure_docent_forward
+	USE_TUNNEL=0 entry=""
+	configure_docent_forward
+	entry="docent lab 8000 -> 8000"
+	configure_docent_forward
+	INSTALL_LAUNCHD=0
+	configure_docent_forward
+	tunneld() { return 7; }
+	if remove_docent_forward; then exit 1; fi
+	`)
+	if out != "add docent --host lab --local 8000\nremove docent\n" {
+		t.Fatalf("unexpected tunneld commands: %s", out)
 	}
 }

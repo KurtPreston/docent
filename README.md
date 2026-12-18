@@ -219,9 +219,13 @@ connection, the launcher, and Cursor hooks.
 - **macOS** — [`scripts/install-docent-macos.sh`](scripts/install-docent-macos.sh):
   installs `docent`, `docentd` (optionally, locally via `launchd`), the Hammerspoon launcher
   by default, and Cursor hooks when Cursor.app is installed (`--no-hooks` /
-  `--no-hammerspoon` to skip). In remote mode it also installs `docent-tunnel` as a
-  `launchd` `KeepAlive` agent by default (`--no-tunnel` to hit the remote URL
-  directly). The wizard picks the SSH host from `~/.ssh/config` (fzf when installed;
+  `--no-hammerspoon` to skip). For remote mode, install
+  [tunneld](https://github.com/KurtPreston/tunneld) first, or use `--no-tunnel`
+  for a direct URL. Re-run the installer to replace the old launch agent
+  with the `docent` forward; `docent update` alone does not migrate services.
+  Put custom keys in `IdentityFile` for the alias instead of `--ssh-identity`.
+  To change hosts or ports, run `tunneld remove docent` before reinstalling.
+  The wizard picks the SSH host from `~/.ssh/config` (fzf when installed;
   `--ssh-host` to skip) and checks that docentd answers there. The tunnel honors `~/.ssh/config`
   aliases (including `ProxyCommand`, e.g. Coder workspaces), and the wizard
   verifies the connection (including the token) before finishing. Install the window manager from wsm separately.

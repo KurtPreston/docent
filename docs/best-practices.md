@@ -28,6 +28,10 @@ whose workflows inspired a feature.
 
 ## CLI and daemon boundaries
 
+- **On macOS, register the `docent` forward with tunneld.** A separate
+  fallback agent duplicates persistent connections. Leave the shared service
+  and other applications' forwards alone during updates and uninstall.
+
 - **`docent` is the user interface.** Put maintenance, diagnostics, and local
   lifecycle commands here. Running it without a command should show help.
 - **`docentd` is the foreground daemon.** Service managers and the CLI launch

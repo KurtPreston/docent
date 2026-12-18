@@ -10,13 +10,13 @@ if [ "$DRY_RUN" -eq 0 ]; then
     curl -sf "http://127.0.0.1:$DOCENT_PORT/health" >/dev/null && echo "  docentd     http://127.0.0.1:$DOCENT_PORT/  ok" || echo "  docentd     FAIL (see $LOG_DIR/docentd.log)" >&2
   fi
 
-  if [ "$USE_TUNNEL" = 1 ]; then
-    log "health check via docent-tunnel"
+  if [ "$USE_TUNNEL" = 1 ] && [ "$INSTALL_LAUNCHD" = 1 ]; then
+    log "health check via tunneld"
     sleep 1
     if curl -sf --max-time 5 "http://127.0.0.1:$DOCENT_PORT/health" >/dev/null 2>&1; then
-      echo "  docentd     http://127.0.0.1:$DOCENT_PORT/ (via docent-tunnel -> $SSH_HOST)  ok"
+      echo "  docentd     http://127.0.0.1:$DOCENT_PORT/ (via tunneld -> $SSH_HOST)  ok"
     else
-      echo "  docentd     not reachable through docent-tunnel yet (see $LOG_DIR/docent-tunnel.log)" >&2
+      echo "  docentd     not reachable through tunneld yet (run tunneld logs $SSH_HOST)" >&2
     fi
   fi
 
@@ -62,21 +62,16 @@ else
   if [ "$USE_TUNNEL" = 1 ]; then
     cat <<EOF
 
-Installed (remote docentd, via docent-tunnel):
+Installed (remote docentd, via tunneld):
   docent            $DOCENT_BIN  (local maintenance CLI)
   docentd           127.0.0.1:$DOCENT_PORT on $SSH_HOST  (remote — reached through the local forward)
-  docent-tunnel     $DOCENT_TUNNEL_BIN  (127.0.0.1:$DOCENT_PORT -> $SSH_HOST:127.0.0.1:$DOCENT_PORT)
+  tunneld           docent  (127.0.0.1:$DOCENT_PORT -> $SSH_HOST:127.0.0.1:$DOCENT_PORT)
   launcher/dash     http://127.0.0.1:$DOCENT_PORT/
   config            $CONFIG_DIR/
     .env            DOCENT_URL, DOCENT_TOKEN
     launcher.lua    Hammerspoon overrides
 
-LaunchAgents:
-  $PLIST_TUNNEL
-  logs: $LOG_DIR/docent-tunnel.log
-
-The forward is owned by docent-tunnel (launchd KeepAlive), so it is live
-whenever you are logged in — independent of any Cursor Remote-SSH session.
+Manage: tunneld status | tunneld logs $SSH_HOST
 
 Window manager: install the wsm daemon from https://github.com/KurtPreston/wsm
 (it serves the window manager on http://127.0.0.1:$WSM_PORT/).
