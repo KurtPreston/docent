@@ -12,26 +12,26 @@ import (
 type Manager string
 
 const (
-	ManagerSystemd      Manager = "systemd"
-	ManagerLaunchd      Manager = "launchd"
-	ManagerProcess      Manager = "process"
-	ManagerNone         Manager = "none"
-	SystemdUnit                 = "docentd.service"
-	LaunchdLabel                = "com.docent.docentd"
-	TunnelLabel                 = "com.docent.docent-tunnel"
-	launchdSystemDomain         = "system"
-	launchDaemonPlist           = "/Library/LaunchDaemons/" + LaunchdLabel + ".plist"
-	systemdRunDir               = "/run/systemd/system"
+	ManagerSystemd Manager = "systemd"
+	ManagerLaunchd Manager = "launchd"
+	ManagerProcess Manager = "process"
+	ManagerNone    Manager = "none"
+	SystemdUnit            = "docentd.service"
+	LaunchdLabel           = "com.docent.docentd"
+
+	launchdSystemDomain = "system"
+	launchDaemonPlist   = "/Library/LaunchDaemons/" + LaunchdLabel + ".plist"
+	systemdRunDir       = "/run/systemd/system"
 )
 
 type Daemon struct {
-	Binary        string
-	Installed     bool
-	Running       bool
-	Manager       Manager
-	PIDs          []int
-	Launch        Launch
-	TunnelAgent   bool
+	Binary    string
+	Installed bool
+	Running   bool
+	Manager   Manager
+	PIDs      []int
+	Launch    Launch
+
 	launchError   error
 	loaded        bool
 	plist         string
@@ -105,10 +105,6 @@ func launchdGUIDomain() string {
 
 func launchdServiceTarget(domain, label string) string {
 	return domain + "/" + label
-}
-
-func launchdTarget(label string) string {
-	return launchdServiceTarget(launchdGUIDomain(), label)
 }
 
 // Exclude legacy one-shot commands while an older daemon is being migrated.

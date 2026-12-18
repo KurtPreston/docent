@@ -332,10 +332,11 @@ the remote path arrives in the payload.
 ## Reaching a remote docentd (docent-tunnel)
 
 When `docentd` runs on the dev box bound to `127.0.0.1`, the workstation
-launcher/dashboard reach it through **`docent-tunnel`** (`apps/docent-tunnel`):
-a small helper that holds an SSH **local**-forward from `127.0.0.1:39787` on the
-workstation to the dev box's `docentd` loopback port. Because it runs as its own
-background service (Scheduled Task / launchd `KeepAlive`), the forward is live
+launcher/dashboard reach it through an SSH local forward. On macOS, install
+[tunneld](https://github.com/KurtPreston/tunneld) before running the wizard.
+It registers `tunneld add docent --host HOST --local 39787` and removes the
+legacy agent. Check `tunneld status` and `tunneld logs HOST`. On Windows,
+`docent-tunnel` still runs as a Scheduled Task. The forward is live
 whenever you are logged in — it does **not** depend on a Cursor Remote-SSH
 session being connected.
 
@@ -343,7 +344,7 @@ session being connected.
  workstation                                   dev box
  ─────────────────────────                     ────────────────────────────
  launcher / dashboard ──► 127.0.0.1:39787 ──┐
-                                             │  docent-tunnel (local forward)
+                                             │  SSH local forward
                                              └─► 127.0.0.1:39787  docentd
 ```
 
@@ -358,6 +359,10 @@ docentd's token only if docentd rejects the request without one
 it as-is; `--ssh-host` / `-SshHost` skips the picker. This mirrors
 the reverse tunnel wsm owns for its own port, in the opposite direction — the two
 projects share the pattern but not code.
+
+On macOS, `docent-tunnel` is only a temporary setup probe. The persistent
+connection uses OpenSSH directly. Configure keys with `IdentityFile` on the
+alias; the wizard no longer sets a separate key for the service.
 
 `docent-tunnel` honors `~/.ssh/config`: at startup it runs `ssh -G <host>` and
 adopts the alias's `HostName`, `Port`, `User`, `IdentityFile`,

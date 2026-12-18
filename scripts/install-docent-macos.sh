@@ -41,7 +41,7 @@ DRY_RUN=0
 DOCENTD_MODE=""  # local | remote (resolved after arg parse)
 DOCENTD_URL="${DOCENTD_URL:-}"
 DOCENTD_TOKEN="${DOCENTD_TOKEN:-${DOCENT_TOKEN:-}}"
-USE_TUNNEL=auto  # auto (default: forward a remote docentd via docent-tunnel) | 0 (--no-tunnel)
+USE_TUNNEL=auto  # auto (default: forward a remote docentd via tunneld) | 0 (--no-tunnel)
 SSH_HOST="${DOCENT_TUNNEL_HOST:-}"
 SSH_IDENTITY="${DOCENT_TUNNEL_IDENTITY:-}"
 NODE="${DOCENT_NODE:-node}"
@@ -52,7 +52,6 @@ SAVED_URL=""
 SAVED_TOKEN=""
 SAVED_USE_TUNNEL=""
 SAVED_SSH_HOST=""
-SAVED_SSH_IDENTITY=""
 
 . "$ROOT/scripts/lib/macos-usage.sh"
 
@@ -131,7 +130,7 @@ read_saved_remote_state() {
       DOCENTD_TOKEN) SAVED_TOKEN="$val" ;;
       USE_TUNNEL) SAVED_USE_TUNNEL="$val" ;;
       SSH_HOST) SAVED_SSH_HOST="$val" ;;
-      SSH_IDENTITY) SAVED_SSH_IDENTITY="$val" ;;
+      SSH_IDENTITY) if [ -n "$val" ]; then echo "Move the saved identity to IdentityFile in ~/.ssh/config for tunneld." >&2; fi ;;
     esac
   done <"$REMOTE_STATE"
 }
@@ -158,7 +157,6 @@ offer_reuse_config() {
     [ -n "$DOCENTD_TOKEN" ] || DOCENTD_TOKEN="$SAVED_TOKEN"
     if [ "$SAVED_USE_TUNNEL" = 0 ]; then USE_TUNNEL=0; else USE_TUNNEL=1; fi
     [ -n "$SSH_HOST" ] || SSH_HOST="$SAVED_SSH_HOST"
-    [ -n "$SSH_IDENTITY" ] || SSH_IDENTITY="$SAVED_SSH_IDENTITY"
   elif [ -f "$CONFIG_PATH" ]; then
     echo ""
     echo "Found existing docent config (local docentd)."
@@ -228,7 +226,7 @@ url_host() {
 }
 
 # resolve_tunnel sets up the launcher/dashboard to reach a remote docentd through
-# a local SSH forward (docent-tunnel). This is the default in remote mode; pass
+# a local SSH forward (tunneld). This is the default in remote mode; pass
 # --no-tunnel to hit a URL directly instead. Interactive runs pick the SSH host
 # from ~/.ssh/config (fzf when available) and check docentd answers there,
 # asking for a token only if docentd rejects the request without one.
@@ -248,7 +246,7 @@ resolve_tunnel() {
   fi
   if [ ! -t 0 ]; then
     if [ -z "$SSH_HOST" ]; then
-      echo "an SSH host is required for docent-tunnel (pass --ssh-host, or --no-tunnel with DOCENTD_URL)" >&2
+      echo "an SSH host is required for tunneld (pass --ssh-host, or --no-tunnel with DOCENTD_URL)" >&2
       exit 2
     fi
     return 0
@@ -349,18 +347,18 @@ check_ssh_host() {
 }
 
 # remote_connection_ok returns 0 when the launcher can actually reach the remote
-# docentd. In tunnel mode it runs `docent-tunnel -check` (the exact SSH + auth +
-# host-key path the daemon uses); in direct mode it curls /health then an authed
+# docentd. In tunnel mode it runs `docent-tunnel -check` (a one-shot SSH + auth +
+# host-key probe); in direct mode it curls /health then an authed
 # endpoint, treating 401 as a bad token. Diagnostics go to stderr.
 remote_connection_ok() {
   if [ "$USE_TUNNEL" = 1 ]; then
-    if [ ! -x "$DOCENT_TUNNEL_BIN" ]; then
-      echo "  docent-tunnel binary not found at $DOCENT_TUNNEL_BIN" >&2
+    if ! ensure_probe_tunnel; then
+      echo "  cannot run the temporary SSH probe" >&2
       return 1
     fi
     local -a args=(-check -host "$SSH_HOST" -local "127.0.0.1:$DOCENT_PORT" -remote "127.0.0.1:$DOCENT_PORT")
     [ -n "$SSH_IDENTITY" ] && args+=(-identity "$SSH_IDENTITY")
-    DOCENT_TUNNEL_TOKEN="$DOCENTD_TOKEN" "$DOCENT_TUNNEL_BIN" "${args[@]}"
+    DOCENT_TUNNEL_TOKEN="$DOCENTD_TOKEN" "$PROBE_TUNNEL_BIN" "${args[@]}"
     return $?
   fi
   if ! curl -sf --max-time 8 "$DOCENTD_URL/health" >/dev/null 2>&1; then
@@ -379,13 +377,10 @@ remote_connection_ok() {
 # reprompt_tunnel / reprompt_direct re-collect connection details after a failed
 # validation attempt.
 reprompt_tunnel() {
-  local ident_in token_in
-  # Re-pick the host from ~/.ssh/config, then optional identity/token overrides
+  local token_in
+  # Re-pick the host from ~/.ssh/config, then optional token overrides
   SSH_HOST=""
   pick_ssh_host
-  printf "SSH identity key [%s]: " "${SSH_IDENTITY:-from ~/.ssh/config}"
-  read -r ident_in
-  [ -n "$ident_in" ] && SSH_IDENTITY="$ident_in"
   printf "Bearer token [%s]: " "$([ -n "$DOCENTD_TOKEN" ] && echo 'keep current' || echo none)"
   read -r token_in
   [ -n "$token_in" ] && DOCENTD_TOKEN="$token_in"
@@ -485,7 +480,6 @@ DOCENTD_URL=$DOCENTD_URL
 DOCENTD_TOKEN=$DOCENTD_TOKEN
 USE_TUNNEL=$USE_TUNNEL
 SSH_HOST=$SSH_HOST
-SSH_IDENTITY=$SSH_IDENTITY
 EOF
   )
 }
@@ -504,7 +498,17 @@ else
 fi
 
 DOCENTD_BIN="$BIN_DIR/docentd"
-DOCENT_TUNNEL_BIN="$BIN_DIR/docent-tunnel"
+. "$ROOT/scripts/lib/macos-forward.sh"
+if [ "$USE_TUNNEL" = 1 ] && [ "$INSTALL_LAUNCHD" = 1 ]; then
+  if [ -n "$SSH_IDENTITY" ]; then
+    echo "Move the SSH identity to IdentityFile for $SSH_HOST in ~/.ssh/config before using tunneld." >&2
+    exit 2
+  fi
+  if [ "$DRY_RUN" = 0 ] && ! command -v tunneld >/dev/null 2>&1; then
+    echo "Install https://github.com/KurtPreston/tunneld or use --no-tunnel." >&2
+    exit 1
+  fi
+fi
 PLIST_DOCENTD="$LAUNCH_AGENTS/com.docent.docentd.plist"
 PLIST_LAUNCH_DAEMON="$LAUNCH_DAEMONS/com.docent.docentd.plist"
 PLIST_TUNNEL="$LAUNCH_AGENTS/com.docent.docent-tunnel.plist"
@@ -584,11 +588,11 @@ unload_agent() {
 }
 
 # stop_previous_docent_services clears the way for a reinstall: unload any
-# LaunchAgent whose program is docentd/docent-tunnel, then kill stray processes
+# LaunchAgent whose program is docentd, then kill stray processes
 # left from manual runs or a prior KeepAlive race.
 stop_previous_docent_services() {
   local plist prog base label
-  log "stopping previous docentd / docent-tunnel services"
+  log "stopping previous docentd services"
 
   if [ -d "$LAUNCH_AGENTS" ]; then
     for plist in "$LAUNCH_AGENTS"/*.plist; do
@@ -596,7 +600,7 @@ stop_previous_docent_services() {
       prog="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$plist" 2>/dev/null)" || continue
       base="$(basename "$prog")"
       case "$base" in
-        docentd|docent-tunnel) ;;
+        docentd) ;;
         *) continue ;;
       esac
       label="$(/usr/libexec/PlistBuddy -c 'Print :Label' "$plist" 2>/dev/null)" || continue
@@ -607,14 +611,10 @@ stop_previous_docent_services() {
   # Known labels even if their plists were already removed.
   unload_daemon com.docent.docentd "$PLIST_LAUNCH_DAEMON"
   unload_agent com.docent.docentd "$PLIST_DOCENTD"
-  unload_agent com.docent.docent-tunnel "$PLIST_TUNNEL"
-
-  for name in docentd docent-tunnel; do
-    if pgrep -x "$name" >/dev/null 2>&1; then
-      log "stopping running $name process(es)"
-      run pkill -x "$name" || true
-    fi
-  done
+  if pgrep -x docentd >/dev/null 2>&1; then
+    log "stopping running docentd process(es)"
+    run pkill -x docentd || true
+  fi
 
   # Give the listen port a moment to release after KeepAlive teardown.
   if [ "$DRY_RUN" -eq 0 ]; then
@@ -628,6 +628,13 @@ stop_previous_docent_services() {
 # reachable (or the user opts to skip/abort), then persist the validated config.
 if [ "$DOCENTD_MODE" = remote ]; then
   validate_remote_connection
+fi
+configure_docent_forward
+if [ "$INSTALL_LAUNCHD" = 1 ]; then
+  unload_agent com.docent.docent-tunnel "$PLIST_TUNNEL"
+  if [ -f "$PLIST_TUNNEL" ]; then run rm -f "$PLIST_TUNNEL"; fi
+fi
+if [ "$DOCENTD_MODE" = remote ]; then
   write_remote_config
 fi
 
@@ -768,45 +775,6 @@ EOF
   fi
 fi
 
-if [ "$INSTALL_LAUNCHD" -eq 1 ] && [ "$USE_TUNNEL" = 1 ]; then
-  log "writing docent-tunnel launchd plist"
-  run mkdir -p "$LAUNCH_AGENTS" "$LOG_DIR"
-
-  if [ "$DRY_RUN" -eq 0 ]; then
-    {
-      printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>'
-      printf '%s\n' '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
-      printf '%s\n' '<plist version="1.0">'
-      printf '%s\n' '<dict>'
-      printf '%s\n' '  <key>Label</key><string>com.docent.docent-tunnel</string>'
-      printf '%s\n' '  <key>ProgramArguments</key>'
-      printf '%s\n' '  <array>'
-      printf '    <string>%s</string>\n' "$DOCENT_TUNNEL_BIN"
-      printf '    <string>-host</string><string>%s</string>\n' "$SSH_HOST"
-      printf '    <string>-local</string><string>127.0.0.1:%s</string>\n' "$DOCENT_PORT"
-      printf '    <string>-remote</string><string>127.0.0.1:%s</string>\n' "$DOCENT_PORT"
-      [ -n "$SSH_IDENTITY" ] && printf '    <string>-identity</string><string>%s</string>\n' "$SSH_IDENTITY"
-      printf '%s\n' '  </array>'
-      printf '  <key>WorkingDirectory</key><string>%s</string>\n' "$HOME"
-      printf '%s\n' '  <key>EnvironmentVariables</key>'
-      printf '%s\n' '  <dict>'
-      printf '    <key>PATH</key><string>%s</string>\n' "$DOCENT_SERVICE_PATH"
-      printf '%s\n' '  </dict>'
-      printf '%s\n' '  <key>RunAtLoad</key><true/>'
-      printf '%s\n' '  <key>KeepAlive</key><true/>'
-      printf '  <key>StandardOutPath</key><string>%s/docent-tunnel.log</string>\n' "$LOG_DIR"
-      printf '  <key>StandardErrorPath</key><string>%s/docent-tunnel.log</string>\n' "$LOG_DIR"
-      printf '%s\n' '</dict>'
-      printf '%s\n' '</plist>'
-    } >"$PLIST_TUNNEL"
-  else
-    run printf '%s\n' "write $PLIST_TUNNEL (host=$SSH_HOST, 127.0.0.1:$DOCENT_PORT -> remote 127.0.0.1:$DOCENT_PORT)"
-  fi
-
-  log "loading docent-tunnel launch agent"
-  reload_agent com.docent.docent-tunnel "$PLIST_TUNNEL"
-fi
-
 # Drop LaunchAgent / LaunchDaemon plists that don't belong in this mode so a
 # leftover install does not conflict or come back at next boot/login.
 remove_unused_launch_agent() {
@@ -830,9 +798,6 @@ if [ "$DOCENTD_MODE" != local ] || [ "$LAUNCH_DAEMON" = 1 ]; then
 fi
 if [ "$DOCENTD_MODE" != local ] || [ "$LAUNCH_DAEMON" != 1 ]; then
   remove_unused_launch_daemon com.docent.docentd "$PLIST_LAUNCH_DAEMON"
-fi
-if [ "$USE_TUNNEL" != 1 ]; then
-  remove_unused_launch_agent com.docent.docent-tunnel "$PLIST_TUNNEL"
 fi
 
 install_hammerspoon() {
@@ -884,7 +849,7 @@ ide_user_dir() {
 
 # docent_url_for_settings picks the docent.url the IDE extension should post to.
 # It mirrors write_remote_config's sessions_url: when docentd is local, or reached
-# through docent-tunnel's loopback forward, that endpoint is 127.0.0.1 — which is
+# through tunneld's loopback forward, that endpoint is 127.0.0.1 — which is
 # also the ONLY value that works for both a Mac-local editor window and a Cursor
 # Remote-SSH window, whose extension host runs on the dev box (where the remote
 # URL's hostname — often an SSH alias like `desktop` — may not even resolve).

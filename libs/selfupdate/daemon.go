@@ -14,7 +14,6 @@ const (
 	ManagerNone    = daemoncontrol.ManagerNone
 	SystemdUnit    = daemoncontrol.SystemdUnit
 	LaunchdLabel   = daemoncontrol.LaunchdLabel
-	TunnelLabel    = daemoncontrol.TunnelLabel
 )
 
 var (

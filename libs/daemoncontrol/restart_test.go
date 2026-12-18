@@ -71,14 +71,13 @@ func (f *fakeSystem) run(name string, args ...string) (string, error) {
 		return "Could not find service", errors.New("exit status 1")
 	}
 	if strings.Contains(cmd, " start ") || strings.Contains(cmd, " restart ") || strings.Contains(cmd, " kickstart ") || strings.Contains(cmd, " bootstrap ") {
-		if !strings.HasSuffix(cmd, TunnelLabel) {
-			f.procs = []process{{PID: 4242, Exe: bin, Args: []string{bin}}}
-			f.outputs["systemctl --user show --property=MainPID --value docentd.service"] = "4242"
-			if strings.Contains(cmd, " system") {
-				f.outputs["launchctl print system/com.docent.docentd"] = "program = " + bin + "\nstate = running\npid = 4242"
-			} else {
-				f.outputs["launchctl print gui/501/com.docent.docentd"] = "program = " + bin + "\nstate = running\npid = 4242"
-			}
+
+		f.procs = []process{{PID: 4242, Exe: bin, Args: []string{bin}}}
+		f.outputs["systemctl --user show --property=MainPID --value docentd.service"] = "4242"
+		if strings.Contains(cmd, " system") {
+			f.outputs["launchctl print system/com.docent.docentd"] = "program = " + bin + "\nstate = running\npid = 4242"
+		} else {
+			f.outputs["launchctl print gui/501/com.docent.docentd"] = "program = " + bin + "\nstate = running\npid = 4242"
 		}
 	}
 	if strings.Contains(cmd, " stop ") || strings.Contains(cmd, " bootout ") {
@@ -132,7 +131,7 @@ func TestDetectActiveSystemdUnit(t *testing.T) {
 	if d.Manager != ManagerSystemd {
 		t.Fatalf("Manager = %s, want systemd", d.Manager)
 	}
-	if err := d.Restart(io.Discard, false); err != nil {
+	if err := d.Restart(io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(strings.Join(f.ran, "|"), "systemctl --user restart docentd.service") {
@@ -151,7 +150,7 @@ func TestDetectIgnoresSystemctlShimWithoutSystemd(t *testing.T) {
 	}
 }
 
-func TestDetectLaunchAgentRestartsTunnelWhenUpdated(t *testing.T) {
+func TestDetectLaunchAgentRestartsOnlyDaemon(t *testing.T) {
 	f := &fakeSystem{os: "darwin"}
 	useFake(t, f)
 	f.outputs["launchctl print gui/501/com.docent.docentd"] = "state = running\npid = 13\nprogram = " + bin
@@ -164,17 +163,16 @@ func TestDetectLaunchAgentRestartsTunnelWhenUpdated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Manager != ManagerLaunchd || !d.TunnelAgent {
-		t.Fatalf("Detect = %+v, want launchd with tunnel", d)
+	if d.Manager != ManagerLaunchd {
+		t.Fatalf("Detect = %+v, want launchd", d)
 	}
 	f.ran = nil
-	if err := d.Restart(io.Discard, true); err != nil {
+	if err := d.Restart(io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	for _, command := range []string{"launchctl kickstart -k gui/501/com.docent.docentd", "launchctl kickstart -k gui/501/com.docent.docent-tunnel"} {
-		if !strings.Contains(strings.Join(f.ran, "|"), command) {
-			t.Fatalf("missing %s in %v", command, f.ran)
-		}
+	commands := strings.Join(f.ran, "|")
+	if !strings.Contains(commands, "launchctl kickstart -k gui/501/com.docent.docentd") || strings.Contains(commands, "docent-tunnel") {
+		t.Fatalf("unexpected restart commands: %v", f.ran)
 	}
 }
 
@@ -196,7 +194,7 @@ func TestDetectBackgroundProcessAndRelaunch(t *testing.T) {
 	if d.Manager != ManagerProcess || len(d.PIDs) != 1 || d.PIDs[0] != 13 {
 		t.Fatalf("Detect = %+v, want process pid 13", d)
 	}
-	if err := d.Restart(io.Discard, false); err != nil {
+	if err := d.Restart(io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
@@ -217,7 +215,7 @@ func TestRelaunchReportsAnImmediateExit(t *testing.T) {
 	f := &fakeSystem{os: "linux", dead: true}
 	useFake(t, f)
 	d := Daemon{Manager: ManagerProcess, PIDs: []int{13}, Launch: Launch{Args: []string{bin}, LogPath: "/c/docentd.log"}}
-	err := d.Restart(io.Discard, false)
+	err := d.Restart(io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "exited right after starting") {
 		t.Fatalf("Restart error = %v", err)
 	}

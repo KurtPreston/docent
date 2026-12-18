@@ -15,7 +15,7 @@ check that docentd answers there, and ask for a token only if it requires one.
 Local installs download the latest docent release (docentd with the
 dashboard embedded), run docent-setup when needed, and register its
 LaunchAgent. Remote installs point hooks/launcher at the remote docentd URL
-you provide, installing docent and optionally docent-tunnel. On a re-run it first offers to reuse
+you provide, using tunneld for managed forwarding. On a re-run it first offers to reuse
 the previous install's config (the local/remote choice, plus the remote
 URL/token/tunnel host), so updating never forces you to re-pick the deployment
 or retype credentials; DOCENTD_URL still overrides.
@@ -37,12 +37,10 @@ Options:
   --from-source     Build from this checkout (needs Go, and Node for local)
   --no-build        Install nothing (reuse existing binaries in BIN_DIR)
   --bin-dir PATH    Install binaries here (default: ~/.local/bin)
-  --ssh-host HOST   SSH host for the docent-tunnel forward to a remote docentd
+  --ssh-host HOST   SSH host for the tunneld forward to a remote docentd
                     (default: picked from ~/.ssh/config). May be an
                     ~/.ssh/config alias: the tunnel honors its HostName, User,
                     IdentityFile, and ProxyCommand/ProxyJump (e.g. Coder).
-  --ssh-identity P  SSH private key for the forward (default: the IdentityFile
-                    from ~/.ssh/config, else ssh-agent)
   --no-tunnel       Don't set up the SSH forward; hit the remote URL directly
   --dry-run         Print actions without changing the system
   -h, --help        Show this help
@@ -54,7 +52,6 @@ Environment:
                        the URL to connect to directly)
   DOCENTD_TOKEN        Bearer token for remote docentd / hooks
   DOCENT_TUNNEL_HOST   Same as --ssh-host (implies remote mode)
-  DOCENT_TUNNEL_IDENTITY  Same as --ssh-identity
   DOCENT_VERSION       Same as --version
   DOCENT_REPO          GitHub repo to download releases from (default: KurtPreston/docent)
   DOCENT_NODE          Node binary for the dashboard build (default: node; needs >= 18)

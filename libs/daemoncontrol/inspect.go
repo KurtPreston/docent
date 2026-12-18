@@ -149,11 +149,6 @@ func inspectLaunchd(d Daemon, home string) (Daemon, error) {
 	d.loaded = found.loaded
 	d.plist = found.plist
 	d.launchdDomain = found.domain
-	if found.loaded && found.domain != launchdSystemDomain {
-		tunnel, terr := sys.run("launchctl", "print", launchdTarget(TunnelLabel))
-		d.TunnelAgent = terr == nil && serviceValue(tunnel, "state") == "running" &&
-			sameFile(serviceValue(tunnel, "program"), filepath.Join(filepath.Dir(d.Binary), "docent-tunnel"))
-	}
 	return d, nil
 }
 

@@ -106,10 +106,10 @@ func Restart(log io.Writer, opts StartOptions) error {
 	if opts.ConfigOverride {
 		return fmt.Errorf("--config-dir cannot override a running daemon; stop it first")
 	}
-	return d.Restart(log, false)
+	return d.Restart(log)
 }
 
-func (d Daemon) Restart(log io.Writer, tunnelUpdated bool) error {
+func (d Daemon) Restart(log io.Writer) error {
 	if d.Binary != "" {
 		current, err := Inspect(d.Binary)
 		if err != nil {
@@ -147,9 +147,6 @@ func (d Daemon) Restart(log io.Writer, tunnelUpdated bool) error {
 	}
 	if err := waitReady(log, d.Binary); err != nil {
 		return err
-	}
-	if d.TunnelAgent && tunnelUpdated {
-		return runLogged(log, "launchctl", "kickstart", "-k", launchdTarget(TunnelLabel))
 	}
 	return nil
 }
