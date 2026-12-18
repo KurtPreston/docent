@@ -134,6 +134,9 @@ func serveFakeHub(dir string, args []string) int {
 	// Route by what the call asks for
 	joined := strings.Join(args, " ")
 	switch {
+	case len(args) >= 2 && args[0] == "auth" && args[1] == "token":
+		fmt.Println("fake-hub-token")
+		return 0
 	case len(args) > 2 && args[0] == "search" && args[1] == "prs" && args[2] == "--author" && contains(args, "open"):
 		return st.authored(args[3])
 	case len(args) > 1 && args[0] == "search" && args[1] == "prs":

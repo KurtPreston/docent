@@ -42,6 +42,12 @@ for r in "$FAKEGH_DIR"/rules/*; do
       ;;
   esac
 done
+case "$args" in
+  "auth token "*)
+    echo "fake-gh-token"
+    exit 0
+    ;;
+esac
 echo "fakegh: no rule for: $args" >&2
 exit 97
 `

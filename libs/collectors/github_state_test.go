@@ -41,8 +41,9 @@ func TestCollectStateRunsPlainSearchesInTurn(t *testing.T) {
 	if got.Fields["relation"] != "api" || got.Fields["checks"] != "passing" || got.Fields["reviewable"] != "true" {
 		t.Fatalf("unexpected fields: %+v", got.Fields)
 	}
-	if n := len(gh.calls()); n != 6 {
-		t.Fatalf("want 6 gh calls, got %d: %v", n, gh.calls())
+	// 1 auth token lookup + 6 search/detail calls
+	if n := len(gh.calls()); n != 7 {
+		t.Fatalf("want 7 gh calls, got %d: %v", n, gh.calls())
 	}
 	if o := gh.overlaps(); len(o) != 0 {
 		t.Fatalf("plain searches overlapped: %q", o)

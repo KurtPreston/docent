@@ -149,32 +149,34 @@ type ghSearchCommitRow struct {
 
 // ghContext resolves the search user, host, and process environment shared by
 // both collection modes. When target.username is empty, the GitHub search
-// literal "@me" is used so the authenticated `gh` user is queried.
-func (c GitHubCollector) ghContext(directive userdata.Directive, opts *CollectOpts) (user, host string, env []string) {
+// literal "@me" is used so the active `gh` user is queried. When
+// target.username is set and credential_refs.token is not, the account's token
+// is resolved via `gh auth token --user` so global `gh` account switches cannot
+// hijack collection.
+func (c GitHubCollector) ghContext(ctx context.Context, directive userdata.Directive, opts *CollectOpts) (user, host string, env []string, err error) {
 	user = strings.TrimSpace(directive.Target["username"])
 	if user == "" {
 		user = "@me"
-	}
-	token := ""
-	if opts != nil {
-		token = userdata.ResolveEnv(opts.UserdataDir, directive.CredentialRefs["token"])
 	}
 	baseURL := strings.TrimSpace(directive.Config["base_url"])
 	if baseURL == "" {
 		baseURL = "https://github.com"
 	}
 	host = hostname(baseURL)
-	env = os.Environ()
-	if token != "" {
-		env = append(env, "GITHUB_TOKEN="+token)
+
+	// Prefer an explicit credential_refs.token; otherwise pin gh to target.username
+	token := ""
+	if opts != nil {
+		token = userdata.ResolveEnv(opts.UserdataDir, directive.CredentialRefs["token"])
 	}
-	// `gh search` (and most other `gh` commands) target the host indicated by
-	// the GH_HOST environment variable; the `--hostname` flag is only honored
-	// by a handful of commands like `gh auth` and `gh api`.
-	if host != "" && host != "github.com" {
-		env = append(env, "GH_HOST="+host)
+	if token == "" && user != "@me" {
+		token, err = resolveGHUserToken(ctx, host, user)
+		if err != nil {
+			return "", "", nil, err
+		}
 	}
-	return user, host, env
+
+	return user, host, withGHEnv(os.Environ(), host, token), nil
 }
 
 // CollectState lists the user's currently-open PRs with draft and aggregate
@@ -187,7 +189,10 @@ func (c GitHubCollector) ghContext(directive userdata.Directive, opts *CollectOp
 //
 // See buildPRReviewSpecs.
 func (c GitHubCollector) CollectState(ctx context.Context, directive userdata.Directive, opts *CollectOpts) ([]StatusItem, error) {
-	user, host, env := c.ghContext(directive, opts)
+	user, host, env, err := c.ghContext(ctx, directive, opts)
+	if err != nil {
+		return nil, err
+	}
 	ctx = withSearchGate(ctx)
 
 	// The recently-closed lookups are independent of the open-PR ones, so run
@@ -238,7 +243,10 @@ func (c GitHubCollector) CollectState(ctx context.Context, directive userdata.Di
 //     followed_repos configured, ScopeAll behaves identically to
 //     ScopeInvolved.
 func (c GitHubCollector) CollectEvents(ctx context.Context, directive userdata.Directive, opts *CollectOpts) ([]StatusItem, error) {
-	user, host, env := c.ghContext(directive, opts)
+	user, host, env, err := c.ghContext(ctx, directive, opts)
+	if err != nil {
+		return nil, err
+	}
 
 	since := time.Time{}
 	if opts != nil {
@@ -1318,23 +1326,39 @@ func (c GitHubCollector) ValidateDirective(ctx context.Context, directive userda
 		}
 	}
 
-	env := os.Environ()
-	if tokenVal != "" {
-		env = append(env, "GITHUB_TOKEN="+tokenVal)
+	user := strings.TrimSpace(directive.Target["username"])
+	if user == "" {
+		user = "@me"
 	}
-	// `gh` (other than `gh auth`/`gh api`) targets the host from GH_HOST, so
-	// mirror ghContext here to keep the probes below pointed at an enterprise
-	// host when configured.
-	if host != "" && host != "github.com" {
-		env = append(env, "GH_HOST="+host)
+
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	// Without an explicit token, resolve target.username from gh's keyring so
+	// validation checks the same account collection will use.
+	if tokenKey == "" && user != "@me" {
+		resolved, err := resolveGHUserToken(probeCtx, host, user)
+		if err != nil {
+			remediation := "run `gh auth login`"
+			if host != "" && host != "github.com" {
+				remediation = fmt.Sprintf("run `gh auth login --hostname %s`", host)
+			}
+			issues = append(issues, ValidationIssue{
+				Field:       "gh auth",
+				Message:     fmt.Sprintf("could not resolve `gh` token for user %q on %s: %s", user, host, err),
+				Remediation: remediation,
+			})
+			return issues
+		}
+		tokenVal = resolved
 	}
+
+	env := withGHEnv(os.Environ(), host, tokenVal)
 
 	args := []string{"auth", "status"}
 	if host != "" && host != "github.com" {
 		args = append(args, "--hostname", host)
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
 	cmd := exec.CommandContext(probeCtx, "gh", args...)
 	cmd.Env = env
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -1359,10 +1383,6 @@ func (c GitHubCollector) ValidateDirective(ctx context.Context, directive userda
 	// and gh fails the whole `pr view` when it can't read that field, which
 	// (before the split in fetchPRStatus) also cost the PR its head branch and
 	// therefore its repo attribution on the dashboard.
-	user := strings.TrimSpace(directive.Target["username"])
-	if user == "" {
-		user = "@me"
-	}
 	issues = append(issues, probeGitHubTokenPermissions(ctx, env, user)...)
 	return issues
 }
